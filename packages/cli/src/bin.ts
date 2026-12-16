@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { canonicalJson, computeRootHash, githubCommitMatches, githubCommitUrl, isTraceId, makeTraceId, MAX_BUNDLE_BYTES, newStep, redactBundle, validateBundle } from '@rungist/core';
+import { canonicalJson, computeRootHash, githubCommitStatus, githubCommitUrl, isTraceId, makeTraceId, MAX_ASSET_BYTES, MAX_BUNDLE_BYTES, newStep, redactBundle, validateBundle } from '@rungist/core';
 import type { RunGistBundle } from '@rungist/core';
 import { assetFrom, storage, storeAsset } from './assets.js';
 import type { Checkpoint } from './assets.js';
@@ -57,22 +57,44 @@ async function limitedText(res: Response): Promise<string> {
     return result + decoder.decode();
   } finally { reader.releaseLock(); }
 }
+async function remoteAsset(url: URL): Promise<Uint8Array | undefined> {
+  const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
+  if (!res.ok || !res.body || Number(res.headers.get('content-length')) > MAX_ASSET_BYTES) {
+    await res.body?.cancel();
+    return;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      bytes += next.value.length;
+      if (bytes > MAX_ASSET_BYTES) { await reader.cancel(); return; }
+      chunks.push(next.value);
+    }
+  } finally { reader.releaseLock(); }
+  return Buffer.concat(chunks, bytes);
+}
 async function verifyGithub(bundle: RunGistBundle): Promise<void> {
   const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
-  const seen = new Set<string>();
+  const found = new Map<string, unknown>();
   for (const s of bundle.steps) {
     if (!s.commit) continue;
     const repoUrl = bundle.sessions[s.session].repo?.url;
     if (!repoUrl) throw new CliError(`Step ${s.index + 1} has no recorded GitHub repository.`);
     const api = githubCommitUrl(repoUrl, s.commit.sha);
     if (!api) throw new CliError('GitHub verification requires a github.com repository.');
-    const key = `${api}/${s.commit.committedAt}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const response = await request(new URL(api), { headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
-    if (!githubCommitMatches(JSON.parse(await limitedText(response)), s.commit)) throw new CliError(`GitHub commit or committer timestamp mismatch at step ${s.index + 1}.`);
+    if (!found.has(api)) {
+      const response = await request(new URL(api), { headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+      found.set(api, JSON.parse(await limitedText(response)));
+    }
+    const status = githubCommitStatus(found.get(api), s, bundle);
+    if (status === 'outside-session') throw new CliError(`GitHub commit at step ${s.index + 1} is outside the claiming session (outside-session).`);
+    if (status === 'mismatch') throw new CliError(`GitHub commit or committer timestamp mismatch at step ${s.index + 1}.`);
   }
-  if (!seen.size) console.log('No recorded commits to check on GitHub.');
+  if (!found.size) console.log('No recorded commits to check on GitHub.');
 }
 const needOne = (a: string[], hint: string): string => { if (a.length !== 1) throw new CliError(hint); return a[0]; };
 
@@ -152,8 +174,9 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
     if (/^https?:\/\//i.test(source)) {
       const parts = traceParts(urlOf(source)); id = parts.id;
       const body = await limitedText(await request(parts.json));
-      const result = await validateBundle(JSON.parse(body));
-      if (!result.ok || canonicalJson(result.bundle) !== body) throw new CliError('Remote bundle failed canonical/provenance verification.');
+      const result = await validateBundle(JSON.parse(body), { getAsset: hash => remoteAsset(new URL(`/a/${hash}`, parts.json)) });
+      if (!result.ok) throw new CliError(`Remote bundle verification failed: ${result.error}.`);
+      if (canonicalJson(result.bundle) !== body) throw new CliError('Remote bundle failed canonical/provenance verification.');
       bundle = result.bundle;
     } else {
       bundle = await readBundle(source);

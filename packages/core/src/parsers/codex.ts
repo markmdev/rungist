@@ -1,6 +1,6 @@
 import { isSafeRepoUrl } from '../validate.js';
 import type { RunStep, ToolCall, Usage } from '../schema.js';
-import { addUsage, argumentsOf, bounds, commitFromOutput, content, count, isCheckpoint, isTest, makeTool, nat, newStep, number, parsedSession, readLines, record, string, timestamp, titleFor, zeroUsage } from './shared.js';
+import { addUsage, argumentsOf, bounds, commitFromOutput, content, count, isCheckpoint, isTest, makeTool, nat, newStep, number, parsedSession, readLines, record, string, timestamp, titleFor, toolFiles, zeroUsage } from './shared.js';
 import type { ParsedSession } from './shared.js';
 
 const privateKeys = /^(?:creator_.*|base_instructions|developer_instructions|world_state|reasoning|rate_limits|response_id|thread_id|session_id|turn_id|root_turn_id)$/;
@@ -74,7 +74,11 @@ export async function parseCodex(raw: string): Promise<ParsedSession> {
       if (p.role !== 'user' && p.role !== 'assistant') { count(drops, p.role === 'developer' ? 'developer-message' : 'unlisted-role'); continue; }
       const body = content(p.content);
       if (body === undefined) continue;
-      if (p.role === 'user') start(at, 'prompt', 'User prompt').prompt = body;
+      if (p.role === 'user') {
+        const trimmed = body.trim();
+        if (trimmed.startsWith('<environment_context>') && trimmed.endsWith('</environment_context>')) { count(drops, 'environment-context'); continue; }
+        start(at, 'prompt', 'User prompt').prompt = body;
+      }
       else { const s = current ?? start(at, 'milestone', 'Agent response'); s.messages.push(body); if (at > s.endedAt) s.endedAt = at; }
       continue;
     }
@@ -100,13 +104,14 @@ export async function parseCodex(raw: string): Promise<ParsedSession> {
     const testRun = isTest(call);
     const prior: RunStep | undefined = current;
     const promptBoundary = prior?.kind === 'prompt' && (checkpoint || !!sha || testRun);
-    const s: RunStep = !prior || closed || checkpoint || promptBoundary || prior.tools.length >= 16 ? start(at, checkpoint ? 'checkpoint' : 'milestone', titleFor(call)) : prior;
+    const s: RunStep = !prior || closed || checkpoint || promptBoundary || prior.tools.length >= 16 ? start(at, checkpoint ? 'checkpoint' : 'milestone', titleFor(call, cwd)) : prior;
+    const isFirstFile = toolFiles(call).length > 0 && !s.tools.some(t => toolFiles(t).length > 0);
     s.tools.push(call);
     if (sha) {
       commitHints.set(s, sha);
-      if (s.kind !== 'prompt') s.title = titleFor(call);
-    } else if (testRun && !commitHints.has(s) && s.kind !== 'prompt') {
-      s.title = titleFor(call);
+      if (s.kind !== 'prompt') s.title = titleFor(call, cwd);
+    } else if ((isFirstFile || (testRun && !s.tools.some(t => toolFiles(t).length))) && !commitHints.has(s) && s.kind === 'milestone') {
+      s.title = titleFor(call, cwd);
     }
     const end = [s.endedAt, at, completion?.at, output?.at].filter((d): d is string => !!d).sort().at(-1)!;
     s.endedAt = end;
