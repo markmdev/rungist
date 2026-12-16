@@ -59,11 +59,14 @@ await test('workspace paths, relative traversal, CWD and exact/known-key redacti
   assert.equal(isOutsideWorkspace(root, 'ls', '/work/repo-other/a'), true);
   assert.equal(isOutsideWorkspace(root, 'cat ../file', ''), true);
   assert.equal(isOutsideWorkspace(root, 'ls', '', '/tmp'), true);
+  assert.equal(isOutsideWorkspace(root, 'R="$HOME/notes/today"; mkdir -p "$R"', ''), true);
+  assert.equal(isOutsideWorkspace(root, 'ls ${HOME}/notes', ''), true);
   assert.equal(isOutsideWorkspace('C:\\work\\repo', 'cd C:\\WORK\\repo\\child', ''), false);
   const report = newReport(), redactor = createRedactor({ repoRoot: root, literalValues: ['exact.value', 'localname'] }, report);
   const call = redactor.tool({ name: 'exec', category: 'shell', input: 'cat /private/notes exact.value', output: 'sensitive output' });
   assert.deepEqual(call, { name: 'exec', category: 'shell', input: 'cat [OUTSIDE_WORKSPACE] [REDACTED]', withheld: 'outside-workspace' });
   assert.equal(report.withheldOutputs, 1);
+  assert.equal(redactor.text('R="$HOME/notes/today" ls ${HOME}/notes echo $HOME'), 'R="[OUTSIDE_WORKSPACE]" ls [OUTSIDE_WORKSPACE] echo $HOME');
   const home = createRedactor({}, report);
   assert.equal(home.text('/home/localname/a C:\\Users\\localname\\sub'), '~/a ~/sub');
   const samples = ['sk-testtesttest', 'sk-ant-testtesttest', 'fw_testtesttest', 'ghp_testtesttest', 'gho_testtesttest', 'github_pat_testtesttest', 'xoxb-testtesttest', 'AKIA0123456789ABCDXY', 'AIza' + 'a'.repeat(35), 'cfut_testtesttest', 'Bearer sometoken', 'eyJabc.token.signature', 'APP_API_KEY="sample words"', 'DATABASE_URL=postgres://example.test/db', '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----'];

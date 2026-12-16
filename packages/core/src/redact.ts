@@ -18,8 +18,9 @@ export function scanTextForSecrets(rawText: string): { ok: boolean; rule?: strin
   return rule ? { ok: false, rule } : { ok: true };
 }
 
-const pathPattern = /https?:\/\/[^\s"'<>]+|(?:^|[\s"'`=(:,;|>\[+])(?:file:\/\/(?=\/|[A-Za-z]:))?((?:[A-Za-z]:[\\/]|\\\\|\/+|~\/)(?:\\ |[^\s"'`<>()\[\],;|])*)/gm;
-const absolute = /^(?:[A-Za-z]:[\\/]|\\\\|\/|~\/)/;
+const pathPattern = /https?:\/\/[^\s"'<>]+|(?:^|[\s"'`=(:,;|>\[+])(?:file:\/\/(?=\/|[A-Za-z]:))?((?:[A-Za-z]:[\\/]|\\\\|\/+|~\/|\$HOME\/|\$\{HOME\}\/)(?:\\ |[^\s"'`<>()\[\],;|])*)/gm;
+const homeRelative = /^(?:~|\$HOME|\$\{HOME\})\//;
+const absolute = /^(?:[A-Za-z]:[\\/]|\\\\|\/|~\/|\$HOME\/|\$\{HOME\}\/)/;
 const homePattern = /(?:\/(?:Users|home)\/[^/\s"'\\]+\/|[A-Za-z]:\\Users\\[^\\\s"']+\\)/gi;
 const system = ['/usr/bin', '/bin', '/opt/homebrew', '/dev/null'];
 function normalize(path: string): string {
@@ -31,7 +32,7 @@ function normalize(path: string): string {
   return windows ? result.toLowerCase() : result;
 }
 function contains(root: string, path: string): boolean { return root === '/' ? path.startsWith('/') : path === root || path.startsWith(root + '/'); }
-function workspacePath(root: string, path: string): boolean { return !path.startsWith('~/') && contains(normalize(root), normalize(path)); }
+function workspacePath(root: string, path: string): boolean { return !homeRelative.test(path) && contains(normalize(root), normalize(path)); }
 function systemPath(path: string): boolean { return system.some(p => contains(p, normalize(path))); }
 export function isOutsideWorkspace(repoRoot: string, input: string, output: string, itemCwd?: string): boolean {
   if (itemCwd && !workspacePath(repoRoot, absolute.test(itemCwd) ? itemCwd : `${repoRoot}/${itemCwd}`)) return true;
