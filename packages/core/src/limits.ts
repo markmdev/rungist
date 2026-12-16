@@ -6,6 +6,7 @@ export const MAX_ASSETS = 24;
 export const MAX_ASSET_BYTES = 1_048_576;
 export const MAX_DIFF_BYTES = 12_000;
 export const MAX_GLOBAL_R2_BYTES = 5_000_000_000;
+export const MAX_BROWSER_SESSION_BYTES = 50_000_000;
 const encoder = new TextEncoder();
 export const byteLength = (s: string): number => encoder.encode(s).length;
 export function truncateBytes(s: string, max: number): string {

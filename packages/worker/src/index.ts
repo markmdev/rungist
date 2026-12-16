@@ -9,11 +9,12 @@ const ID = '[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{16}';
 const TRACE_LIMIT = 10;
 const ASSET_LIMIT = 60;
 const BUCKET_MS = 60_000;
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://api.github.com; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
 const SAFE_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
 const readHeaders = (type: string) => ({ ...SAFE_HEADERS, 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'X-Robots-Tag': 'noindex' });
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const createOnly = () => new Headers({ 'If-None-Match': '*' });
+const purging = (key: string) => `purging/${key}`;
 
 interface TraceRow { id: string; title: string; summary: string; primary_asset: string | null; listed: number }
 class RequestError extends Error {
@@ -82,9 +83,10 @@ async function allowed(request: Request, env: Env, route: 'trace' | 'asset'): Pr
 async function claim(env: Env, key: string, bytes: number): Promise<void> {
   const result = await env.DB.prepare(`INSERT INTO storage_objects (object_key, bytes)
     SELECT ?, ? FROM storage_usage WHERE id = 1 AND total_bytes <= ?
-    ON CONFLICT(object_key) DO NOTHING RETURNING object_key`).bind(key, bytes, MAX_GLOBAL_R2_BYTES - bytes).first<{ object_key: string }>();
+      AND NOT EXISTS (SELECT 1 FROM storage_objects WHERE object_key = ?)
+    ON CONFLICT(object_key) DO NOTHING RETURNING object_key`).bind(key, bytes, MAX_GLOBAL_R2_BYTES - bytes, purging(key)).first<{ object_key: string }>();
   if (result) return;
-  if (await env.DB.prepare('SELECT object_key FROM storage_objects WHERE object_key = ?').bind(key).first()) throw new RequestError(409, 'OBJECT_EXISTS');
+  if (await env.DB.prepare('SELECT object_key FROM storage_objects WHERE object_key IN (?, ?)').bind(key, purging(key)).first()) throw new RequestError(409, 'OBJECT_EXISTS');
   throw new RequestError(507, 'STORAGE_LIMIT');
 }
 async function release(env: Env, key: string): Promise<void> {
@@ -114,7 +116,9 @@ async function uploadAsset(request: Request, env: Env, hash: string): Promise<Re
   const key = `assets/${hash}`;
   const asset: Asset = { ...meta, sha256: hash, bytes: bytes.length };
   const existing = await env.BUCKET.head(key);
-  if (existing) return matchesAsset(asset, existing) ? new Response(null, { status: 204 }) : fail(409, 'ASSET_CONFLICT');
+  if (existing && await env.DB.prepare('SELECT object_key FROM storage_objects WHERE object_key = ?').bind(key).first()) {
+    return matchesAsset(asset, existing) ? new Response(null, { status: 204 }) : fail(409, 'ASSET_CONFLICT');
+  }
   await claim(env, key, bytes.length);
   const written = await env.BUCKET.put(key, bytes, { onlyIf: createOnly(), httpMetadata: { contentType: meta.mediaType }, customMetadata: { sha256: hash, width: String(meta.width), height: String(meta.height) } });
   if (!written) return fail(409, 'ASSET_CONFLICT');
@@ -146,13 +150,24 @@ async function publish(request: Request, url: URL, env: Env): Promise<Response> 
   await claim(env, key, bytes.length);
   const written = await env.BUCKET.put(key, bytes, { onlyIf: createOnly(), httpMetadata: { contentType: 'application/json' } });
   if (!written) return fail(409, 'TRACE_EXISTS');
-  const result = await env.DB.prepare(`INSERT INTO traces (id, root_hash, title, summary, sessions_json, repo_url, step_count,
+  const assetKeys = b.assets.map(asset => `assets/${asset.sha256}`);
+  const assetsPresent = assetKeys.length ? `WHERE (SELECT count(*) FROM storage_objects
+    WHERE object_key IN (${assetKeys.map(() => '?').join(', ')})) = ${assetKeys.length}` : '';
+  const trace = env.DB.prepare(`INSERT INTO traces (id, root_hash, title, summary, sessions_json, repo_url, step_count,
     checkpoint_count, commit_count, fresh_input_tokens, cache_read_tokens, output_tokens, primary_asset, listed,
-    manage_token_hash, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    manage_token_hash, received_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${assetsPresent} RETURNING id`)
     .bind(id, rootHash, b.title, b.summary, canonicalJson(b.sessions), b.sessions.find(s => s.repo)?.repo?.url ?? null,
       b.steps.length, b.steps.filter(s => s.checkpoint || s.kind === 'checkpoint').length, b.steps.filter(s => s.commit).length, ...totals,
-      b.steps.find(s => s.checkpoint?.asset)?.checkpoint?.asset ?? b.assets[0]?.sha256 ?? null, listed, manageHash, new Date().toISOString()).run();
-  if (!result.success) throw new RequestError(503, 'TRACE_STORE_UNAVAILABLE');
+      b.steps.findLast(s => s.checkpoint?.asset)?.checkpoint?.asset ?? b.assets[0]?.sha256 ?? null, listed, manageHash, new Date().toISOString(), ...assetKeys);
+  const references = b.assets.map(({ sha256: hash }) => env.DB.prepare(`INSERT INTO trace_assets (trace_id, asset_sha256)
+    SELECT ?, ? WHERE EXISTS (SELECT 1 FROM traces WHERE id = ? AND manage_token_hash = ?)`).bind(id, hash, id, manageHash));
+  const results = await env.DB.batch([trace, ...references]);
+  if (results.some(result => !result.success)) throw new RequestError(503, 'TRACE_STORE_UNAVAILABLE');
+  if (!results[0].results.length) {
+    await env.BUCKET.delete(key);
+    await release(env, key);
+    return fail(422, 'ASSET_MISSING');
+  }
   const base = `${url.origin}/t/${id}`;
   return json({ id, url: base, jsonUrl: `${base}.json`, mdUrl: `${base}.md`, rootHash, manageToken }, 201);
 }
@@ -161,26 +176,48 @@ async function deleteTrace(request: Request, env: Env, id: string): Promise<Resp
   if (!row) return fail(404, 'NOT_FOUND');
   const token = request.headers.get('Authorization')?.match(/^Bearer ([A-Za-z0-9_.-]{16,256})$/i)?.[1];
   if (!(token && equalHashes(await sha256(token), row.manage_token_hash)) && !await admin(request, env)) return fail(403, 'FORBIDDEN');
-  await env.DB.prepare('UPDATE traces SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').bind(new Date().toISOString(), id).run();
   const key = `traces/${id}.json`;
+  const tokenHash = row.manage_token_hash;
+  const activeTrace = 'EXISTS (SELECT 1 FROM traces WHERE id = ? AND manage_token_hash = ?)';
+  const [orphans, , removed] = await env.DB.batch<{ object_key: string }>([
+    env.DB.prepare(`UPDATE storage_objects SET object_key = 'purging/' || object_key
+      WHERE ${activeTrace} AND object_key IN (
+        SELECT 'assets/' || own.asset_sha256 FROM trace_assets AS own WHERE own.trace_id = ?
+        AND NOT EXISTS (SELECT 1 FROM trace_assets AS other WHERE other.asset_sha256 = own.asset_sha256 AND other.trace_id != own.trace_id)
+      ) RETURNING object_key`).bind(id, tokenHash, id),
+    env.DB.prepare(`DELETE FROM trace_assets WHERE trace_id = ? AND ${activeTrace}`).bind(id, id, tokenHash),
+    env.DB.prepare('DELETE FROM traces WHERE id = ? AND manage_token_hash = ? RETURNING id').bind(id, tokenHash),
+  ]);
+  if (!removed.results.length) return fail(404, 'NOT_FOUND');
   await env.BUCKET.delete(key);
+  for (const { object_key } of orphans.results) {
+    await env.BUCKET.delete(object_key.slice('purging/'.length));
+    await release(env, object_key);
+  }
   await release(env, key);
   return new Response(null, { status: 204, headers: SAFE_HEADERS });
 }
 const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-async function page(request: Request, url: URL, env: Env, trace?: TraceRow): Promise<Response> {
+async function page(request: Request, url: URL, env: Env, trace?: TraceRow, status = 200): Promise<Response> {
   const asset = await env.ASSETS.fetch(new Request(new URL('/index.html', url), { method: 'GET' }));
   if (!asset.ok) return fail(503, 'PAGE_UNAVAILABLE');
   let html = await asset.text();
   if (trace) {
     const title = escapeHtml(trace.title), summary = escapeHtml(trace.summary);
     const image = trace.primary_asset && new RegExp(`^${HASH}$`).test(trace.primary_asset) ? escapeHtml(`${url.origin}/a/${trace.primary_asset}`) : '';
-    const meta = `<meta property="og:title" content="${title}">\n<meta property="og:description" content="${summary}">${image ? `\n<meta property="og:image" content="${image}">` : ''}${trace.listed === 0 ? '\n<meta name="robots" content="noindex">' : ''}`;
+    const meta = [
+      `<meta property="og:title" content="${title}">`, `<meta property="og:description" content="${summary}">`,
+      ...(image ? [`<meta property="og:image" content="${image}">`] : []),
+      `<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">`,
+      `<meta name="twitter:title" content="${title}">`, `<meta name="twitter:description" content="${summary}">`,
+      ...(image ? [`<meta name="twitter:image" content="${image}">`] : []),
+      ...(trace.listed === 0 ? ['<meta name="robots" content="noindex">'] : []),
+    ].join('\n');
     html = html.replace(/<title>[^<]*<\/title>/i, () => `<title>${title}</title>`);
     html = html.includes('<!-- RUNGIST_METADATA -->') ? html.replace('<!-- RUNGIST_METADATA -->', () => meta) : html.replace(/<\/head>/i, () => `${meta}\n</head>`);
     html = html.replace('<!-- RUNGIST_TRACE_LINKS -->', () => `<p><a href="/t/${trace.id}.json">JSON</a> · <a href="/t/${trace.id}.md">Markdown</a></p>`);
   }
-  return new Response(request.method === 'HEAD' ? null : html, { headers: { ...SAFE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer', ...(trace?.listed === 0 ? { 'X-Robots-Tag': 'noindex' } : {}) } });
+  return new Response(request.method === 'HEAD' ? null : html, { status, headers: { ...SAFE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer', ...(trace?.listed === 0 || status === 404 ? { 'X-Robots-Tag': 'noindex' } : {}) } });
 }
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url), path = url.pathname, method = request.method;
@@ -209,11 +246,11 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (!obj || !media || !imageTypes.has(media)) return fail(404, 'NOT_FOUND');
     return new Response(method === 'HEAD' ? null : obj.body, { headers: { 'Content-Type': media, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; sandbox" } });
   }
-  const trace = path.match(new RegExp(`^/t/(${ID})(?:\\.(json|md))?$`));
+  const trace = path.match(new RegExp(`^/t/(${ID})(?:\\.(json|md)|/)?$`));
   if (trace && get) {
     const [, id, extension] = trace;
     const metadata = await env.DB.prepare('SELECT id, title, summary, primary_asset, listed FROM traces WHERE id = ? AND deleted_at IS NULL').bind(id).first<TraceRow>();
-    if (!metadata) return fail(404, 'NOT_FOUND');
+    if (!metadata) return extension ? fail(404, 'NOT_FOUND') : page(request, url, env, undefined, 404);
     if (!extension) return page(request, url, env, metadata);
     const obj = await env.BUCKET.get(`traces/${id}.json`);
     if (!obj) return fail(404, 'NOT_FOUND');
@@ -222,6 +259,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   if (path === '/install.sh' && get) return new Response(method === 'HEAD' ? null : INSTALL_SCRIPT, { headers: { ...SAFE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } });
   if (path === '/' && get) return page(request, url, env);
+  if (get && /^\/t\/[^/.]+\/?$/.test(path)) return page(request, url, env, undefined, 404);
   if (/^\/(?:api|t|a)(?:\/|$)/.test(path)) return fail(404, 'NOT_FOUND');
   return env.ASSETS.fetch(request);
 }

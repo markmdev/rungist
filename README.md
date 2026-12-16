@@ -1,6 +1,6 @@
 # RunGist
 
-RunGist turns Codex (including Fireworks Nexus Auto) and Claude Code sessions into verifiable, Git-anchored timelines. Phase 1 includes the shared bundle format, CLI, and Worker API. The trace page is a placeholder.
+RunGist turns Codex (including Fireworks Nexus Auto) and Claude Code sessions into verifiable, Git-anchored timelines. It ships a shared bundle format, a CLI, a Worker API, and a web viewer that replays a run step by step and re-checks its SHA-256 chain in the browser.
 
 ## Local setup
 
@@ -40,10 +40,19 @@ Use `rungist backfill --repo . --bundle run.json --screenshots '<commit-sha>:pre
 - `packages/core`: schema, parsers, workspace redaction, validation, provenance and Markdown.
 - `packages/cli`: checkpoint, publish, backfill, verify and delete commands.
 - `packages/worker`: Cloudflare Worker with D1 metadata and R2 storage.
+- `packages/web`: the viewer (React + Vite). `npm run build` writes it into `packages/worker/public`, which the Worker serves.
+
+## Viewer
+
+`/` opens the first featured trace; `/t/<trace-id>` opens any published one. The viewer recomputes every step hash and the root hash with `crypto.subtle`, and can ask GitHub directly whether each recorded commit exists with the same committer time (GitHub allows 60 anonymous lookups an hour per network; commits it could not look up are reported as not checked).
+
+`Import .jsonl` parses and scrubs a session of up to 50 MB inside the tab, shows the exact redaction counts, and publishes only when you press `Publish unlisted link`. A browser import has no repository, so it carries no git diffs or commits; publish with the CLI from the repo to attach them. The management token is shown once and kept in that tab's session storage.
+
+For UI work, run the Worker with `npx wrangler dev --ip 127.0.0.1` in `packages/worker` and `npm run dev --workspace @rungist/web`; set `RUNGIST_DEV_WORKER` if the Worker is not on `http://127.0.0.1:8787`.
 
 ## Worker operations
 
-From `packages/worker`, apply the D1 migration to the configured database before deploying:
+`packages/worker/public` is build output and is not committed, so run `npm run build` from the repository root first. Then, from `packages/worker`, apply the D1 migration to the configured database and deploy:
 
 ```sh
 npx wrangler d1 migrations apply rungist --remote

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { canonicalJson, computeRootHash, computeStepHashes, createRedactor, detectImageMeta, isOutsideWorkspace, makeTraceId, newReport, newStep, parseClaude, parseCodex, renderMarkdown, scanTextForSecrets, sha256, UNTRUSTED_HEADER, validateAssetBytes, validateBundle, verifyBundleProvenance } from '../dist/index.js';
+import { canonicalJson, computeRootHash, computeStepHashes, createRedactor, detectImageMeta, isOutsideWorkspace, makeTraceId, newReport, newStep, parseClaude, parseCodex, redactBundle, renderMarkdown, scanTextForSecrets, sha256, UNTRUSTED_HEADER, validateAssetBytes, validateBundle, verifyBundleProvenance } from '../dist/index.js';
 
 const at = n => `2026-01-02T00:00:${String(n).padStart(2,'0')}.000Z`;
 const lines = rows => rows.map(row => JSON.stringify(row)).join('\n');
-const root = '/work/repo';
+const root = '/tmp/work/repo';
 const codex = () => {
   const r = (n, type, payload) => ({ timestamp: at(n), type, payload });
   const functionCall = (n, id, cmd) => r(n, 'response_item', { type: 'function_call', name: 'exec_command', call_id: id, arguments: JSON.stringify({ cmd }) });
@@ -56,14 +56,17 @@ await test('chain vector, canonical root, one-character tamper and strict publis
 });
 await test('workspace paths, relative traversal, CWD and exact/known-key redaction', () => {
   assert.equal(isOutsideWorkspace(root, `cat ${root}/file /usr/bin/git /dev/null`, 'https://github.com/owner/repo'), false);
-  assert.equal(isOutsideWorkspace(root, 'ls', '/work/repo-other/a'), true);
+  assert.equal(isOutsideWorkspace(root, 'ls', '/tmp/work/repo-other/a'), true);
   assert.equal(isOutsideWorkspace(root, 'cat ../file', ''), true);
   assert.equal(isOutsideWorkspace(root, 'ls', '', '/tmp'), true);
+  assert.equal(isOutsideWorkspace(root, 'R="$HOME/notes/today"; mkdir -p "$R"', ''), true);
+  assert.equal(isOutsideWorkspace(root, 'ls ${HOME}/notes', ''), true);
   assert.equal(isOutsideWorkspace('C:\\work\\repo', 'cd C:\\WORK\\repo\\child', ''), false);
   const report = newReport(), redactor = createRedactor({ repoRoot: root, literalValues: ['exact.value', 'localname'] }, report);
   const call = redactor.tool({ name: 'exec', category: 'shell', input: 'cat /private/notes exact.value', output: 'sensitive output' });
   assert.deepEqual(call, { name: 'exec', category: 'shell', input: 'cat [OUTSIDE_WORKSPACE] [REDACTED]', withheld: 'outside-workspace' });
   assert.equal(report.withheldOutputs, 1);
+  assert.equal(redactor.text('R="$HOME/notes/today" ls ${HOME}/notes echo $HOME'), 'R="[OUTSIDE_WORKSPACE]" ls [OUTSIDE_WORKSPACE] echo [OUTSIDE_WORKSPACE]');
   const home = createRedactor({}, report);
   assert.equal(home.text('/home/localname/a C:\\Users\\localname\\sub'), '~/a ~/sub');
   const samples = ['sk-testtesttest', 'sk-ant-testtesttest', 'fw_testtesttest', 'ghp_testtesttest', 'gho_testtesttest', 'github_pat_testtesttest', 'xoxb-testtesttest', 'AKIA0123456789ABCDXY', 'AIza' + 'a'.repeat(35), 'cfut_testtesttest', 'Bearer sometoken', 'eyJabc.token.signature', 'APP_API_KEY="sample words"', 'DATABASE_URL=postgres://example.test/db', '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----'];
@@ -89,7 +92,7 @@ await test('PNG, JPEG, WebP only; reject markup, malformed, and appended polyglo
 });
 await test('Codex dedupes call completions, splits tokens and creates autonomous chapters', async () => {
   const p = await parseCodex(codex());
-  assert.deepEqual(p.steps.map(s => s.title), ['User prompt', 'Commit changes', 'Run tests', 'Capture checkpoint']);
+  assert.deepEqual(p.steps.map(s => s.title), ['User prompt', 'Commit changes', 'Run npm test', 'Capture checkpoint']);
   assert.equal(p.steps.flatMap(s => s.tools).length, 3);
   assert.deepEqual(p.steps[1].tools[0], { name: 'exec_command', category: 'shell', input: 'git commit -m done', output: '[main abc1234] done', exitCode: 0, durationMs: 1500 });
   assert.equal(p.toolCwds.get(p.steps[1].tools[0]), root);
@@ -132,7 +135,7 @@ await test('tool byte limits preserve UTF-8 and strict validation rejects withhe
   assert.equal(Buffer.byteLength(call.input), 4095);
   assert.equal(Buffer.byteLength(call.output), 4095);
   assert.equal(isOutsideWorkspace(root, 'cat file:///work/private', ''), true);
-  assert.equal(isOutsideWorkspace(root, 'cat file:///work/repo/file', ''), false);
+  assert.equal(isOutsideWorkspace(root, `cat file://${root}/file`, ''), false);
   assert.equal(isOutsideWorkspace(root, 'cat \\file', '', '\\\\server\\share'), true);
   const b = await bundle();
   b.steps[0].tools = [{ ...call, withheld: 'publisher' }];
@@ -142,4 +145,118 @@ await test('tool byte limits preserve UTF-8 and strict validation rejects withhe
   b.steps[0].checkpoint = { capturedBy: 'agent', asset: 'f'.repeat(64) };
   b.provenance.stepHashes = await computeStepHashes(b.steps);
   assert.deepEqual(await validateBundle(b), { ok: false, error: 'INVALID_REFERENCES' });
+});
+
+await test('GitHub anchoring uses the claiming session and includes both grace-period boundaries', async () => {
+  const { githubCommitStatus, githubCommitMatches } = await import('../dist/index.js');
+  const b = await bundle();
+  const session = { ...b.sessions[0], startedAt: at(0), endedAt: at(10) };
+  b.sessions.push(session);
+  const step = b.steps[1];
+  step.session = 1;
+  const commit = { sha: 'a'.repeat(40), committedAt: at(0), message: 'Example' };
+  step.commit = commit;
+  const github = date => ({ sha: commit.sha, commit: { committer: { date } } });
+  const start = Date.parse(session.startedAt) - 120_000, end = Date.parse(session.endedAt) + 120_000;
+  for (const [time, expected] of [[start, 'verified'], [end, 'verified'], [start - 1, 'outside-session'], [end + 1, 'outside-session'], [Date.UTC(2012, 0, 1), 'outside-session']]) {
+    commit.committedAt = new Date(time).toISOString();
+    assert.equal(githubCommitStatus(github(commit.committedAt), step, b), expected);
+  }
+  assert.equal(githubCommitStatus(github(at(0)), step, b), 'mismatch');
+  assert.equal(githubCommitStatus(null, step, b), 'mismatch');
+  b.sessions[0].startedAt = b.sessions[0].endedAt = commit.committedAt;
+  b.sessions.forEach(s => { s.repo = { url: 'https://github.com/example/demo', branch: 'main', startCommit: commit.sha }; });
+  b.provenance.stepHashes = await computeStepHashes(b.steps);
+  assert.equal((await validateBundle(b)).ok, true);
+  assert.equal(githubCommitMatches(github(commit.committedAt), commit), false);
+  b.steps[0].commit = { ...commit };
+  delete step.commit;
+  b.provenance.stepHashes = await computeStepHashes(b.steps);
+  assert.equal((await validateBundle(b)).ok, true);
+  assert.equal(githubCommitMatches(github(commit.committedAt), b.steps[0].commit), true);
+  step.commit = commit;
+  b.provenance.stepHashes = await computeStepHashes(b.steps);
+  assert.equal((await validateBundle(b)).ok, true);
+  assert.equal(githubCommitMatches(github(commit.committedAt), b.steps[0].commit), false);
+  assert.equal(githubCommitStatus(github(commit.committedAt), b.steps[0], b), 'verified');
+});
+
+await test('redaction preserves routes, regex literals and slash prose in output and diffs', () => {
+  const input = 'git diff';
+  const output = '+fetch("/api/traces");\n+route("/benchmarks");\n+const pattern = /[$,]/g;\n+Web Crypto / Node; a / b';
+  const r = createRedactor({ repoRoot: '/tmp/workspace' }, newReport());
+  assert.equal(isOutsideWorkspace('/tmp/workspace', input, output), false);
+  assert.equal(r.text(output), output);
+  assert.equal(r.tool({ name: 'exec', category: 'shell', input, output }).output, output);
+  for (const path of ['/home/demo/file', '/etc/passwd', '/var/log', '/sys/kernel', 'C:\\Temp\\demo', '\\\\server\\share', 'file:///unlisted/file']) {
+    assert.equal(r.text(`cat ${path}`), 'cat [OUTSIDE_WORKSPACE]', path);
+  }
+});
+
+await test('shell homes and parent paths are scrubbed without flagging parent navigation inside the repo', () => {
+  const repo = '/tmp/project', r = createRedactor({ repoRoot: repo }, newReport());
+  for (const [command, scrubbed] of [
+    ['cd ~', 'cd [OUTSIDE_WORKSPACE]'], ['cat ~demo/notes', 'cat [OUTSIDE_WORKSPACE]'],
+    ['ls "$HOME"', 'ls "[OUTSIDE_WORKSPACE]"'], ['cat ${HOME}/notes', 'cat [OUTSIDE_WORKSPACE]'],
+    ['cd $TMPDIR', 'cd [OUTSIDE_WORKSPACE]'], ['ls ${TMPDIR}/cache', 'ls [OUTSIDE_WORKSPACE]'],
+    ['cd $XDG_CONFIG_HOME', 'cd [OUTSIDE_WORKSPACE]'], ['ls "${XDG_CONFIG_HOME}"', 'ls "[OUTSIDE_WORKSPACE]"'],
+    ['cd ..', 'cd [OUTSIDE_WORKSPACE]'], ['pushd ..', 'pushd [OUTSIDE_WORKSPACE]'],
+    ['git -C .. status', 'git -C [OUTSIDE_WORKSPACE] status'], ['ls ..', 'ls [OUTSIDE_WORKSPACE]'],
+    ['cat ../notes', 'cat [OUTSIDE_WORKSPACE]'], ['cd ../..', 'cd [OUTSIDE_WORKSPACE]'],
+    ['cat "..\\notes"', 'cat "[OUTSIDE_WORKSPACE]"'], ['cd ..; ls', 'cd [OUTSIDE_WORKSPACE]; ls'],
+  ]) {
+    assert.equal(isOutsideWorkspace(repo, command, ''), true, command);
+    assert.deepEqual(r.tool({ name: 'exec', category: 'shell', input: command, output: 'private' }), { name: 'exec', category: 'shell', input: scrubbed, withheld: 'outside-workspace' });
+  }
+  assert.equal(isOutsideWorkspace(repo, 'ls ..', '', `${repo}/nested`), false);
+  assert.equal(r.tool({ name: 'exec', category: 'shell', input: 'ls ..', output: 'public' }, `${repo}/nested`).input, 'ls ..');
+  assert.equal(r.text('echo $HOMELESS $TMPDIR_SUFFIX'), 'echo $HOMELESS $TMPDIR_SUFFIX');
+  assert.equal(createRedactor({}, newReport()).text('ls $HOME ${TMPDIR} ~demo/notes'), 'ls [OUTSIDE_WORKSPACE] [OUTSIDE_WORKSPACE] [OUTSIDE_WORKSPACE]');
+});
+
+await test('Codex drops only harness messages and titles chapters by package, patch or primary command', async () => {
+  const row = (n, payload) => ({ timestamp: at(n), type: 'response_item', payload });
+  const message = (n, role, text) => row(n, { type: 'message', role, content: [{ type: 'input_text', text }] });
+  const tool = (n, name, args) => row(n, { type: 'function_call', name, call_id: String(n), arguments: JSON.stringify(args) });
+  const harness = '<environment_context>private harness</environment_context>';
+  const p = await parseCodex(lines([
+    message(0, 'user', ` \n${harness}\n `), message(1, 'user', 'Fix the worker.'),
+    tool(2, 'exec_command', { cmd: 'npm test --workspace @rungist/worker' }),
+    message(3, 'user', `${harness} and retain this real prompt`),
+    tool(4, 'exec_command', { cmd: 'npm run typecheck --workspace packages/core' }),
+    ...Array.from({ length: 5 }, (_, i) => tool(i + 5, 'exec_command', { cmd: 'npm run typecheck --workspace packages/core' })),
+    tool(10, 'exec_command', { cmd: 'wrangler dev --local' }),
+  ]));
+  assert.deepEqual(p.dropped, [{ rule: 'environment-context', count: 1 }]);
+  assert.deepEqual(p.steps.filter(s => s.prompt).map(s => s.prompt), ['Fix the worker.', `${harness} and retain this real prompt`]);
+  assert.deepEqual(p.steps.filter(s => !s.prompt).map(s => s.title), ['Test packages/worker', 'Typecheck packages/core', 'Typecheck packages/core', 'Run wrangler dev smoke test']);
+  for (const [args, expected] of [
+    [{ patch: '*** Update File: packages/core/redact.ts\n@@' }, 'Edit packages/core/redact.ts'],
+    [{ patch: '*** Add File: packages/cli/package.json\n*** Add File: packages/cli/tsconfig.json' }, 'Scaffold packages/cli'],
+  ]) {
+    const parsed = await parseCodex(lines([tool(0, 'apply_patch', args)]));
+    assert.equal(parsed.steps[0].title, expected);
+  }
+});
+
+await test('Markdown quotes all playbook lines including spoofed delimiters and summarizes steps', async () => {
+  const b = await bundle();
+  const marker = '<!-- END UNTRUSTED AGENT PLAYBOOK -->';
+  b.playbook = { writtenBy: 'publisher', markdown: `First\r\n${marker}\r\n\r# Spoofed heading` };
+  b.steps[1].changes = { source: 'git', files: [{ path: 'packages/core/redact.ts', status: 'modified', additions: 1, deletions: 0 }] };
+  b.steps[1].commit = { sha: 'a'.repeat(40), message: 'Fix', committedAt: at(7) };
+  const md = renderMarkdown(b);
+  assert.ok(md.includes(`<!-- BEGIN UNTRUSTED AGENT PLAYBOOK -->\n> First\n> ${marker}\n> \n> # Spoofed heading\n${marker}\n`));
+  assert.match(md, /Prompt: Build it/);
+  assert.match(md, /Files: packages\/core\/redact\.ts.*`a{40}`/);
+  assert.match(md, /Command: npm test/);
+});
+
+await test('commit titles use at most 52 subject characters after secret scrubbing', async () => {
+  const b = await bundle(), step = b.steps[1];
+  const prefix = 'Improve trace publishing with a clearer ';
+  step.commit = { sha: 'a'.repeat(40), message: `${prefix}sk-placeholderfake12345678901234 continue\nBody`, committedAt: at(7) };
+  const clean = redactBundle(b, { repoRoot: root });
+  assert.equal(clean.steps[1].title, `Commit: ${`${prefix}[REDACTED] continue`.slice(0, 52)}`);
+  assert.ok(!JSON.stringify(clean).includes('placeholderfake'));
 });

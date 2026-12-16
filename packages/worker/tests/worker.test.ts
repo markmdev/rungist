@@ -12,7 +12,7 @@ import type { BindParams, Statement as SqlStatement } from 'sql.js';
 
 const SQL = await initSqlJs();
 const migration = await readFile(new URL('../../migrations/0001_init.sql', import.meta.url), 'utf8');
-const html = await readFile(new URL('../../public/index.html', import.meta.url), 'utf8');
+const html = '<!doctype html>\n<html lang="en">\n<head>\n<title>RunGist</title>\n<!-- RUNGIST_METADATA -->\n</head>\n<body>\n<noscript><!-- RUNGIST_TRACE_LINKS --></noscript>\n</body>\n</html>\n';
 const png = await readFile(new URL('../../../core/tests/fixtures/tiny.png', import.meta.url));
 const jpg = await readFile(new URL('../../../core/tests/fixtures/tiny.jpeg', import.meta.url));
 const at = '2025-12-16T01:00:00.000Z';
@@ -23,21 +23,32 @@ type Call = (path: string, options?: RequestInit) => Promise<Response>;
 const init = (t: TestContext) => {
   const db = new SQL.Database(); t.after(() => db.close()); db.run(migration);
   const objects = new Map<string, Metadata & { bytes: Uint8Array<ArrayBuffer> }>(), writes: string[] = [];
+  const readAll = new WeakMap<ReturnType<D1['prepare']>, () => { results: unknown[] }>();
   function prepare(sql: string, params: BindParams = []): ReturnType<D1['prepare']> {
     const statement = <T>(callback: (stmt: SqlStatement) => T): T => {
       if (/^\s*(?:INSERT|UPDATE|DELETE)/i.test(sql)) writes.push(sql);
       const stmt = db.prepare(sql);
       try { stmt.bind(params); return callback(stmt); } finally { stmt.free(); }
     };
-    return {
+    const all = <T>() => statement(s => { const results: T[] = []; while (s.step()) results.push(s.getAsObject() as T); return { results }; });
+    const prepared: ReturnType<D1['prepare']> = {
       bind(...args) { return prepare(sql, args); },
       async first<T>() { return statement(s => s.step() ? s.getAsObject() as T : null); },
-      async all<T>() { return statement(s => { const results: T[] = []; while (s.step()) results.push(s.getAsObject() as T); return { results }; }); },
+      async all<T>() { return all<T>(); },
       async run() { return statement(s => { s.step(); return { success: true }; }); },
     };
+    readAll.set(prepared, all);
+    return prepared;
   }
   const env: Env & { ADMIN_TOKEN: string } = {
-    ADMIN_TOKEN: 'admin_test', IP_HASH_SALT: 'per-deployment test salt', DB: { prepare },
+    ADMIN_TOKEN: 'admin_test', IP_HASH_SALT: 'per-deployment test salt', DB: { prepare, async batch<T>(statements: ReturnType<D1['prepare']>[]) {
+      db.run('BEGIN');
+      try {
+        const results = statements.map(stmt => ({ success: true, results: readAll.get(stmt)!().results as T[] }));
+        db.run('COMMIT');
+        return results;
+      } catch (error) { db.run('ROLLBACK'); throw error; }
+    } },
     BUCKET: {
       async head(key) { return objects.get(key) ?? null; },
       async get(key) {
@@ -160,25 +171,81 @@ await test('secret detection never echoes values, including escaped JSON; oversi
   assert.equal((await post(call, { ...await bundle(), dataUrl: 'omitted' })).status, 422);
 });
 
-await test('delete authenticates, hides tombstones, releases only trace quota and supports admin', async t => {
+await test('trace asset migration works for clean installs and existing databases', async t => {
+  const { db } = init(t);
+  assert.ok(db.exec('SELECT name FROM sqlite_master WHERE name = \'trace_assets\'').length);
+  const upgrade = await readFile(new URL('../../migrations/0002_trace_assets.sql', import.meta.url), 'utf8');
+  db.run(upgrade);
+  db.run('DROP TABLE trace_assets');
+  db.run(upgrade);
+  db.run("INSERT INTO trace_assets VALUES ('trace', 'asset')");
+  assert.throws(() => db.run("INSERT INTO trace_assets VALUES ('trace', 'asset')"), /UNIQUE/);
+});
+
+await test('delete authenticates, purges rows and objects, preserves shared assets and allows republish', async t => {
   const { call, env, db, objects, usage } = init(t);
-  const meta = { ...detectImageMeta(png)!, sha256: await sha256(png), bytes: png.length };
-  await put(call, meta.sha256, png);
-  const b = await bundle({}, meta), p = await (await post(call, b)).json();
-  const stored = db.exec('SELECT manage_token_hash FROM traces')[0].values[0][0];
+  const shared = { ...detectImageMeta(png)!, sha256: await sha256(png), bytes: png.length };
+  const unique = { ...detectImageMeta(jpg)!, sha256: await sha256(jpg), bytes: jpg.length };
+  await put(call, shared.sha256, png);
+  await put(call, unique.sha256, jpg);
+  const b = await bundle({ assets: [shared, unique] }, shared), other = await bundle({ title: 'Other trace' }, shared);
+  const p = await (await post(call, b)).json(), q = await (await post(call, other)).json();
+  const stored = db.exec('SELECT manage_token_hash FROM traces WHERE id = ?', [p.id])[0].values[0][0];
   assert.equal(stored, await sha256(p.manageToken));
   assert.notEqual(stored, p.manageToken);
-  const path = `/api/traces/${p.id}`;
-  const del = (headers: HeadersInit) => call(path, { method: 'DELETE', headers });
-  assert.equal((await del({ Authorization: 'Bearer incorrect_token000' })).status, 403);
+  const refs = (id: string) => db.exec('SELECT asset_sha256 FROM trace_assets WHERE trace_id = ? ORDER BY asset_sha256', [id])[0]?.values.flat() ?? [];
+  assert.deepEqual(refs(p.id), [shared.sha256, unique.sha256].sort());
+  assert.deepEqual(refs(q.id), [shared.sha256]);
+  const del = (id: string, headers: HeadersInit) => call(`/api/traces/${id}`, { method: 'DELETE', headers });
+  assert.equal((await del(p.id, { Authorization: 'Bearer incorrect_token000' })).status, 403);
   assert.equal((await call(`/t/${p.id}.json`)).status, 200);
-  assert.equal((await del({ Authorization: `Bearer ${p.manageToken}` })).status, 204);
-  assert.equal((await del({ 'X-Admin-Token': env.ADMIN_TOKEN })).status, 204);
-  assert.equal((await post(call, b)).status, 409);
-  for (const suffix of ['', '.json', '.md']) assert.equal((await call(`/t/${p.id}${suffix}`)).status, 404);
+  assert.equal((await del(p.id, { Authorization: `Bearer ${p.manageToken}` })).status, 204);
+  assert.equal((await del(p.id, { 'X-Admin-Token': env.ADMIN_TOKEN })).status, 404);
+  assert.deepEqual(db.exec('SELECT title, summary, sessions_json FROM traces WHERE id = ?', [p.id]), []);
+  assert.deepEqual(refs(p.id), []);
+  for (const suffix of ['', '/', '.json', '.md']) assert.equal((await call(`/t/${p.id}${suffix}`)).status, 404);
+  const gone = await call(`/t/${p.id}`), cut = await call('/t/copied-short');
+  for (const res of [gone, cut]) { assert.match(res.headers.get('Content-Type') ?? '', /^text\/html/); assert.equal(res.headers.get('X-Robots-Tag'), 'noindex'); assert.match(res.headers.get('Content-Security-Policy') ?? '', /script-src 'self'/); }
+  assert.equal(cut.status, 404); assert.deepEqual(await (await call(`/t/${p.id}.json`)).json(), { error: 'NOT_FOUND' });
   assert.equal(objects.has(`traces/${p.id}.json`), false);
-  assert.equal(await usage(), png.length);
-  assert.equal((await call(`/a/${meta.sha256}`)).status, 200);
+  assert.equal(await usage(), shared.bytes + objects.get(`traces/${q.id}.json`)!.size);
+  assert.equal((await call(`/a/${shared.sha256}`)).status, 200);
+  assert.equal((await call(`/a/${unique.sha256}`)).status, 404);
+  assert.equal((await del(q.id, { 'X-Admin-Token': env.ADMIN_TOKEN })).status, 204);
+  assert.equal((await call(`/a/${shared.sha256}`)).status, 404);
+  assert.equal(await usage(), 0);
+  assert.equal(objects.size, 0);
+  await put(call, shared.sha256, png);
+  await put(call, unique.sha256, jpg);
+  const republished = await post(call, b);
+  assert.equal(republished.status, 201);
+  assert.equal((await republished.json()).id, p.id);
+});
+
+await test('trailing slash serves the trace SPA with escaped Twitter and latest checkpoint OG metadata', async t => {
+  const { call, db } = init(t);
+  const first = { ...detectImageMeta(png)!, sha256: await sha256(png), bytes: png.length };
+  const latest = { ...detectImageMeta(jpg)!, sha256: await sha256(jpg), bytes: jpg.length };
+  await put(call, first.sha256, png);
+  await put(call, latest.sha256, jpg);
+  const b = await bundle({ title: 'First & last', summary: '<demo>', assets: [first, latest] }, first);
+  b.steps.push({ ...newStep(at, 'checkpoint', 'Latest shot'), index: 2, checkpoint: { capturedBy: 'agent', asset: latest.sha256 } });
+  b.steps.push({ ...newStep(at, 'checkpoint', 'Without shot'), index: 3, checkpoint: { capturedBy: 'agent' } });
+  b.provenance.stepHashes = await computeStepHashes(b.steps);
+  const res = await post(call, b);
+  assert.equal(res.status, 201);
+  const { id } = await res.json();
+  assert.equal(db.exec('SELECT primary_asset FROM traces')[0].values[0][0], latest.sha256);
+  const page = await call(`/t/${id}/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('Content-Type') ?? '', /^text\/html/);
+  const markup = await page.text(), image = `${origin}/a/${latest.sha256}`;
+  for (const tag of [
+    `<meta property="og:image" content="${image}">`, '<meta name="twitter:card" content="summary_large_image">',
+    '<meta name="twitter:title" content="First &amp; last">', '<meta name="twitter:description" content="&lt;demo&gt;">',
+    `<meta name="twitter:image" content="${image}">`,
+  ]) assert.ok(markup.includes(tag), tag);
+  assert.ok(!markup.includes(first.sha256));
 });
 
 await test('rate limiting returns 429 before validation; health and installer routes are available', async t => {
@@ -196,4 +263,27 @@ await test('rate limiting returns 429 before validation; health and installer ro
   assert.equal(limited.status, 429); assert.match(limited.headers.get('Retry-After') ?? '', /^\d+$/);
   assert.equal(db.exec('SELECT count FROM rate_limits')[0].values[0][0], 10);
   assert.equal((await post(call, await bundle(), { 'CF-Connecting-IP': '192.0.2.11' })).status, 201);
+});
+
+await test('publication cannot register a screenshot being purged after its R2 metadata was read', async t => {
+  const { call, env, db, usage } = init(t);
+  const image = { ...detectImageMeta(png)!, sha256: await sha256(png), bytes: png.length };
+  await put(call, image.sha256, png);
+  const existing = await (await post(call, await bundle({}, image))).json();
+  const racing = await bundle({ title: 'Racing publication' }, image);
+  const head = env.BUCKET.head.bind(env.BUCKET);
+  t.mock.method(env.BUCKET, 'head', async (key: string) => {
+    const stored = await head(key);
+    if (key === `assets/${image.sha256}`) {
+      const deletion = await call(`/api/traces/${existing.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${existing.manageToken}` } });
+      assert.equal(deletion.status, 204);
+    }
+    return stored;
+  });
+  const res = await post(call, racing);
+  assert.equal(res.status, 422);
+  assert.deepEqual(await res.json(), { error: 'ASSET_MISSING' });
+  assert.deepEqual(db.exec('SELECT id FROM traces'), []);
+  assert.deepEqual(db.exec('SELECT trace_id FROM trace_assets'), []);
+  assert.equal(await usage(), 0);
 });

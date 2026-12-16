@@ -63,6 +63,7 @@ await test('checkpoint, chronological dry-run merge, Git diffs, redaction, verif
   assert.equal(b.sessions[0].rawSha256, await sha256(await readFile(code)));
   const commit = b.steps.find(s => s.changes?.source === 'git');
   assert.equal(commit.commit.sha, sha);
+  assert.equal(commit.title, 'Commit: improve app');
   assert.match(commit.changes.files[0].diff, /-before\n\+after/);
   assert.equal(b.steps[0].prompt, 'Public request'); assert.equal(b.steps[0].promptEdited, true);
   assert.doesNotMatch(bytes, /river signal|publisher@example\.test|custom-private|private (?:original|prompt)|hidden (?:outside|symlink) evidence/);
@@ -96,6 +97,9 @@ await test('publish uploads exact bytes, verify checks URL hash, delete uses man
       stored = body.toString();
       const rootHash = await sha256(body); traceId = makeTraceId(JSON.parse(stored).title, rootHash);
       res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: traceId, rootHash, manageToken: token }));
+    } else if (req.method === 'GET' && req.url.startsWith('/a/')) {
+      const asset = uploads.get(req.url.slice(3));
+      res.writeHead(asset ? 200 : 404).end(asset);
     } else if (req.method === 'GET' && !deleted) res.writeHead(200, { 'Content-Type': 'application/json' }).end(stored);
     else if (req.method === 'DELETE' && req.url === `/api/traces/${traceId}` && req.headers.authorization === `Bearer ${token}`) { deleted = true; res.writeHead(204).end(); }
     else res.writeHead(404).end();
@@ -110,8 +114,40 @@ await test('publish uploads exact bytes, verify checks URL hash, delete uses man
   assert.deepEqual(uploads.get(b.assets[0].sha256), await readFile(png));
   assert.equal(git(repo, 'rev-parse', 'HEAD'), sha);
   assert.match(git(repo, 'notes', '--ref=rungist', 'show'), /RunGist:/);
-  await invoke(repo, 'verify', `${endpoint}/t/${traceId}.md`);
+  const trace = `${endpoint}/t/${traceId}.md`;
+  await invoke(repo, 'verify', trace);
+  uploads.set(b.assets[0].sha256, Buffer.alloc(b.assets[0].bytes));
+  await assert.rejects(invoke(repo, 'verify', trace), { code: 1, stderr: /INVALID_ASSET/ });
+  uploads.delete(b.assets[0].sha256);
+  await assert.rejects(invoke(repo, 'verify', trace), { code: 1, stderr: /INVALID_ASSET/ });
   await assert.rejects(invoke(repo, 'verify', `${endpoint}/t/bad-${'0'.repeat(16)}`), { code: 1 });
   await invoke(repo, 'delete', `${endpoint}/t/${traceId}`, '--token', token);
   assert.equal(deleted, true);
+});
+
+await test('verify --github rejects a matching commit outside the claiming session, including a duplicate claim', async t => {
+  const { repo, code } = await setup(t);
+  const file = join(repo, 'published.json');
+  await invoke(repo, 'publish', code, '--dry-run', '--out', file);
+  const b = JSON.parse(await readFile(file));
+  const { computeStepHashes } = await import('@rungist/core');
+  const step = b.steps.find(s => s.commit);
+  step.commit.committedAt = '2012-04-01T12:00:00.000Z';
+  const mock = join(repo, 'mock-github.mjs');
+  await writeFile(mock, `globalThis.fetch = async url => {
+    if (String(url) !== 'https://api.github.com/repos/example/demo/commits/${step.commit.sha}') throw new Error('Unexpected URL');
+    return Response.json(${JSON.stringify({ sha: step.commit.sha, commit: { committer: { date: step.commit.committedAt } } })});
+  };`);
+  const verify = () => run(process.execPath, ['--import', mock, bin, 'verify', file, '--github'], { cwd: repo });
+  await rm(`${file}.sha256`);
+  const invalid = { ...b.sessions[0] };
+  b.sessions[0].startedAt = b.sessions[0].endedAt = step.commit.committedAt;
+  b.provenance.stepHashes = await computeStepHashes(b.steps);
+  await writeFile(file, canonicalJson(b));
+  assert.match((await verify()).stdout, /Verified/);
+  b.sessions.push(invalid);
+  b.steps.push({ ...step, index: b.steps.length, session: 1 });
+  b.provenance.stepHashes = await computeStepHashes(b.steps);
+  await writeFile(file, canonicalJson(b));
+  await assert.rejects(verify(), { code: 1, stderr: /outside-session/ });
 });
