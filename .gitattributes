@@ -1,0 +1,5 @@
+* text=auto eol=lf
+fixtures/** linguist-generated=true
+package-lock.json linguist-generated=true
+*.min.js linguist-vendored=true
+*.min.css linguist-vendored=true
