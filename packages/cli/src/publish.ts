@@ -97,15 +97,31 @@ function checkpointSteps(repo: string, parsed: ParsedSession[], checkpoints: Che
   }
 }
 export interface PublishInput { paths: string[]; repo: string; title?: string; summary?: string; playbook?: string; publicPrompt?: string; literals: string[] }
+function normalizeGitRemote(remote: string | undefined): string | undefined {
+  if (!remote) return;
+  const ssh = remote.match(/^git@([^:]+):(.+?)(?:\.git)?$/);
+  const url = ssh ? `https://${ssh[1]}/${ssh[2]}` : remote.replace(/\.git$/, '');
+  return isSafeRepoUrl(url) ? url : undefined;
+}
 export async function makeBundle(input: PublishInput): Promise<{ bundle: RunGistBundle; assets: Assets }> {
   const { repo } = input;
+  const repoRemoteUrl = normalizeGitRemote(maybeGit(repo, 'remote', 'get-url', 'origin'));
+  const repoBranch = maybeGit(repo, 'rev-parse', '--abbrev-ref', 'HEAD') ?? 'main';
   const paths = input.paths.length ? input.paths : [await discover(repo)];
   const parsed = (await Promise.all(paths.map(parseSession))).sort((a, b) => a.session.startedAt.localeCompare(b.session.startedAt));
   const assets: Assets = new Map();
   const checkpoints = await readCheckpoints(repo, assets);
-  for (const p of parsed) for (const [step, hint] of p.commitHints) {
-    const commit = commitInfo(repo, hint);
-    if (commit) step.commit = commit;
+  for (const p of parsed) {
+    if (!p.session.repo && repoRemoteUrl) {
+      const firstCommit = maybeGit(repo, 'rev-list', '--max-parents=0', 'HEAD')?.split('\n')[0];
+      if (firstCommit && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(firstCommit)) {
+        p.session.repo = { url: repoRemoteUrl, branch: repoBranch, startCommit: firstCommit };
+      }
+    }
+    for (const [step, hint] of p.commitHints) {
+      const commit = commitInfo(repo, hint);
+      if (commit) step.commit = commit;
+    }
   }
   checkpointSteps(repo, parsed, checkpoints);
   const redaction = newReport(), drop = new Map<string, number>();

@@ -96,16 +96,22 @@ export async function parseCodex(raw: string): Promise<ParsedSession> {
     const cwd = string(i.cwd ?? i.workdir ?? args.cwd ?? args.workdir) ?? contextCwd;
     if (cwd) toolCwds.set(call, cwd);
     const sha = /\bgit\s+commit\b/.test(call.input) ? commitFromOutput(body) : undefined;
-    const checkpoint = isCheckpoint(call), boundary = checkpoint || !!sha || isTest(call);
-    const prior = current as RunStep | undefined;
-    const cluster = prior && prior.tools.length >= 2 && prior.tools.at(-1)?.category !== call.category;
-    const s = !prior || closed || boundary || cluster || prior.tools.length >= 8 ? start(at, checkpoint ? 'checkpoint' : 'milestone', titleFor(call)) : prior;
+    const checkpoint = isCheckpoint(call);
+    const testRun = isTest(call);
+    const prior: RunStep | undefined = current;
+    const promptBoundary = prior?.kind === 'prompt' && (checkpoint || !!sha || testRun);
+    const s: RunStep = !prior || closed || checkpoint || promptBoundary || prior.tools.length >= 16 ? start(at, checkpoint ? 'checkpoint' : 'milestone', titleFor(call)) : prior;
     s.tools.push(call);
+    if (sha) {
+      commitHints.set(s, sha);
+      if (s.kind !== 'prompt') s.title = titleFor(call);
+    } else if (testRun && !commitHints.has(s) && s.kind !== 'prompt') {
+      s.title = titleFor(call);
+    }
     const end = [s.endedAt, at, completion?.at, output?.at].filter((d): d is string => !!d).sort().at(-1)!;
     s.endedAt = end;
-    if (sha) commitHints.set(s, sha);
     if (checkpoint && call.exitCode !== undefined) s.checkpoint = { capturedBy: 'agent' };
-    closed = boundary;
+    closed = checkpoint || !!sha || (testRun && (s.tools.length >= 5 || promptBoundary));
   }
   if (!steps.length && pending.calls) start(times[0], 'milestone', 'Recorded usage');
   const result = await parsedSession(raw, 'codex', string(meta.model_provider ?? meta.provider) ?? 'unknown', string(meta.requested_model ?? contexts.find(c => typeof c.model === 'string')?.model ?? meta.model) ?? 'unknown', times, steps, drops, toolCwds, commitHints, unsafeEvidence);

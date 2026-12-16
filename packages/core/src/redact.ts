@@ -48,7 +48,10 @@ export interface RedactOptions { repoRoot?: string; literalValues?: readonly str
 export function createRedactor(options: RedactOptions, report: RedactionReport) {
   const counts = new Map(report.replaced.map(({ rule, count }) => [rule, count]));
   const literals = [...new Set(options.literalValues?.filter(Boolean))].sort((a, b) => b.length - a.length);
-  const literalPattern = literals.length ? new RegExp(literals.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g') : undefined;
+  const literalPattern = literals.length ? new RegExp(literals.map(s => {
+    const escaped = s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return s.length <= 8 && /^[A-Za-z0-9_-]+$/.test(s) ? `\\b${escaped}\\b` : escaped;
+  }).join('|'), 'g') : undefined;
   const record = (rule: string, replacement: string) => { counts.set(rule, (counts.get(rule) ?? 0) + 1); return replacement; };
   function text(value: string): string {
     value = value.replace(secretPattern, (...args: unknown[]) => {

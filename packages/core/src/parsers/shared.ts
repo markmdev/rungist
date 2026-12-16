@@ -60,6 +60,10 @@ export function commandOf(o: Record<string, unknown>): string | undefined {
 }
 export function makeTool(name: string, args: Record<string, unknown>): ToolCall {
   const category = /^(?:exec_command|shell(?:_command)?|bash|terminal|run_terminal_cmd|write_stdin)$/i.test(name) ? 'shell' : /^(?:mcp__|mcp\.)/i.test(name) ? 'mcp' : /web|browse|fetch/i.test(name) ? 'web' : /search|grep|glob/i.test(name) ? 'search' : /image|screenshot/i.test(name) ? 'image' : /patch|read|write|edit|file/i.test(name) ? 'file' : 'other';
+  if (/^write_stdin$/i.test(name)) {
+    const chars = string(args.chars)?.trim();
+    return { name, category, input: chars ? chars : 'poll running process' };
+  }
   return { name, category, input: commandOf(args) ?? string(args.patch) ?? JSON.stringify(args) };
 }
 export const commitFromOutput = (out: string | undefined): string | undefined => out?.match(/^\[[^\]\r\n]+\s([a-f0-9]{7,64})\]\s/m)?.[1];
