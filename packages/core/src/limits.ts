@@ -18,7 +18,7 @@ type Meta = Pick<Asset, 'mediaType' | 'width' | 'height'>;
 export function detectImageMeta(b: Uint8Array): Meta | undefined {
   if (b.length < 12 || b.length > MAX_ASSET_BYTES) return;
   const text = new TextDecoder('latin1').decode(b);
-  if (/<\/?(?:html|script|svg|iframe|body)\b|<!doctype\s+html/i.test(text)) return;
+  if (/<\/?(?:html|script|svg|iframe|body|img|embed|object|style|link|meta)\b|<!doctype\s+html|<\?xml\s/i.test(text)) return;
   const view = new DataView(b.buffer, b.byteOffset, b.length);
   const ascii = (p: number, n: number) => text.slice(p, p + n);
   const meta = (mediaType: Meta['mediaType'], width: number, height: number): Meta | undefined => width > 0 && height > 0 && width <= 0x7fffffff && height <= 0x7fffffff ? { mediaType, width, height } : undefined;

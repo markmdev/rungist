@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { MAX_DIFF_BYTES, byteLength, isSafeRepoUrl } from '@rungist/core';
+import { MAX_DIFF_BYTES, byteLength } from '@rungist/core';
 import type { RunStep } from '@rungist/core';
 
 export class CliError extends Error {}
@@ -21,13 +21,6 @@ export function repoRoot(repo: string): string {
   const root = maybeGit(repo, 'rev-parse', '--show-toplevel');
   if (!root) throw new CliError('A Git working tree is required.');
   return realpathSync(root);
-}
-export function repoUrl(remote: string | undefined): string | undefined {
-  if (!remote) return;
-  const ssh = remote.match(/^(?:git@|ssh:\/\/git@)([a-z0-9.-]+)[:/]([\w./-]+)$/i);
-  const url = ssh ? `https://${ssh[1]}/${ssh[2]}` : remote;
-  if (!isSafeRepoUrl(url)) return;
-  return url.replace(/\.git\/?$/, '').replace(/\/$/, '');
 }
 export function commitInfo(repo: string, hinted: string): NonNullable<RunStep['commit']> | undefined {
   if (!/^[0-9a-f]{7,64}$/.test(hinted)) return;

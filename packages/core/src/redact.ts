@@ -4,7 +4,7 @@ import type { RedactionReport, RunGistBundle, ToolCall } from './schema.js';
 const rules: [string, string][] = [
   ['private-key', String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`],
   ['bearer', String.raw`\b[Bb]earer\s+[A-Za-z0-9._~+/-]{8,}={0,2}`],
-  ['api-token', String.raw`\b(?:sk-(?:ant-)?|fw_|ghp_|gho_|github_pat_|xox[baprs]-|cfut_)[A-Za-z0-9_-]{8,}`],
+  ['api-token', String.raw`\b(?:sk-(?:ant-)?|fw_|ghp_|gho_|github_pat_|xox[baprs]-|cfut_|rgm_)[A-Za-z0-9_-]{8,}`],
   ['aws-key', String.raw`\bAKIA[0-9A-Z]{16}\b`],
   ['google-key', String.raw`\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])`],
   ['jwt', String.raw`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`],
@@ -18,10 +18,12 @@ export function scanTextForSecrets(rawText: string): { ok: boolean; rule?: strin
   return rule ? { ok: false, rule } : { ok: true };
 }
 
-const pathPattern = /https?:\/\/[^\s"'<>]+|(?:^|[\s"'`=(:,;|>\[+])((?:[A-Za-z]:[\\/]|\/|~\/)(?!\/)[^\s"'`<>()\[\],;|]*)/gm;
+const pathPattern = /https?:\/\/[^\s"'<>]+|(?:^|[\s"'`=(:,;|>\[+])(?:file:\/\/(?=\/|[A-Za-z]:))?((?:[A-Za-z]:[\\/]|\\\\|\/+|~\/)(?:\\ |[^\s"'`<>()\[\],;|])*)/gm;
+const absolute = /^(?:[A-Za-z]:[\\/]|\\\\|\/|~\/)/;
 const homePattern = /(?:\/(?:Users|home)\/[^/\s"'\\]+\/|[A-Za-z]:\\Users\\[^\\\s"']+\\)/gi;
 const system = ['/usr/bin', '/bin', '/opt/homebrew', '/dev/null'];
 function normalize(path: string): string {
+  if (path.startsWith('/')) path = path.replaceAll('\\ ', ' ');
   path = path.replaceAll('\\', '/');
   const windows = /^[A-Za-z]:\//.test(path), parts: string[] = [];
   for (const p of path.split('/')) { if (p === '..') { if (!windows || parts.length > 1) parts.pop(); } else if (p && p !== '.') parts.push(p); }
@@ -32,11 +34,11 @@ function contains(root: string, path: string): boolean { return root === '/' ? p
 function workspacePath(root: string, path: string): boolean { return !path.startsWith('~/') && contains(normalize(root), normalize(path)); }
 function systemPath(path: string): boolean { return system.some(p => contains(p, normalize(path))); }
 export function isOutsideWorkspace(repoRoot: string, input: string, output: string, itemCwd?: string): boolean {
-  if (itemCwd && !workspacePath(repoRoot, /^(?:[A-Za-z]:[\\/]|\/|~\/)/.test(itemCwd) ? itemCwd : `${repoRoot}/${itemCwd}`)) return true;
+  if (itemCwd && !workspacePath(repoRoot, absolute.test(itemCwd) ? itemCwd : `${repoRoot}/${itemCwd}`)) return true;
   for (const text of [input, output]) {
     for (const [, path] of text.matchAll(pathPattern)) if (path && !workspacePath(repoRoot, path) && !systemPath(path)) return true;
     for (const [, relative] of text.matchAll(/(?:^|[\s='"`(>])((?:\.\.\/)+[^\s"'`<>;|]*)/gm)) {
-      const cwd = itemCwd && /^(?:[A-Za-z]:[\\/]|\/)/.test(itemCwd) ? itemCwd : `${repoRoot}/${itemCwd ?? ''}`;
+      const cwd = itemCwd && absolute.test(itemCwd) ? itemCwd : `${repoRoot}/${itemCwd ?? ''}`;
       if (!workspacePath(repoRoot, `${cwd}/${relative}`)) return true;
     }
   }
@@ -56,7 +58,7 @@ export function createRedactor(options: RedactOptions, report: RedactionReport) 
     const root = options.repoRoot;
     if (root) value = value.replace(pathPattern, (match: string, path?: string) => {
       if (!path || systemPath(path)) return match;
-      const prefix = match.slice(0, match.length - path.length);
+      const prefix = match.slice(0, match.length - path.length).replace(/file:\/\/$/i, '');
       if (workspacePath(root, path)) {
         const original = path.replaceAll('\\', '/');
         const base = root.replaceAll('\\', '/').replace(/\/$/, '');

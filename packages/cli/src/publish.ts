@@ -2,14 +2,14 @@ import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir, hostname, userInfo } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { canonicalJson, computeStepHashes, isOutsideWorkspace, isSafeRepoUrl, newReport, newStep, parseClaude, parseCodex, redactBundle, sha256, validateBundle } from '@rungist/core';
+import { canonicalJson, computeStepHashes, MAX_BUNDLE_BYTES, isOutsideWorkspace, isSafeRepoUrl, newReport, newStep, parseClaude, parseCodex, redactBundle, sha256, validateBundle } from '@rungist/core';
 import type { ParsedSession, RunGistBundle, RunStep, ToolCall } from '@rungist/core';
 import { inside, readCheckpoints } from './assets.js';
 import type { Assets, Checkpoint } from './assets.js';
 import { attachGit, CliError, commitInfo, isErrno, maybeGit } from './git.js';
 
 const MAX_SESSION_BYTES = 64 * 1024 * 1024;
-const secretName = /KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|DATABASE_URL|CREDENTIAL|PASSWD/i;
+const secretName = /KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|DATABASE_URL|CREDENTIAL|PASSWD|(?:^|_)(?:AUTH|PASS|DSN|(?:DB|POSTGRES|REDIS|MONGO(?:DB)?)_URL)(?:_|$)/i;
 export async function publisherLiterals(repo: string, custom: string[]): Promise<string[]> {
   const values = [userInfo().username, hostname(), maybeGit(repo, 'config', '--get', 'user.email') ?? '', ...custom];
   for (const [key, value] of Object.entries(process.env)) if (value && secretName.test(key)) values.push(value);
@@ -156,7 +156,9 @@ export async function writeBundle(path: string, bundle: RunGistBundle, hash: str
   await writeFile(`${path}.sha256`, `${hash}\n`, { mode: 0o600 });
 }
 export async function readBundle(path: string): Promise<RunGistBundle> {
+  if ((await stat(path)).size > MAX_BUNDLE_BYTES) throw new CliError('Bundle exceeds the size limit.');
   const expectedRootHash = (await optionalRead(`${path}.sha256`))?.trim();
+  if (expectedRootHash !== undefined && !/^[a-f0-9]{64}$/.test(expectedRootHash)) throw new CliError('Invalid expected hash in bundle sidecar.');
   const v = await validateBundle(JSON.parse(await readFile(path, 'utf8')), expectedRootHash ? { expectedRootHash } : {});
   if (!v.ok) throw new CliError(`Verification failed: ${v.error}.`);
   return v.bundle;

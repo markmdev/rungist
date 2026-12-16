@@ -40,3 +40,16 @@ Use `rungist backfill --repo . --bundle run.json --screenshots '<commit-sha>:pre
 - `packages/core`: schema, parsers, workspace redaction, validation, provenance and Markdown.
 - `packages/cli`: checkpoint, publish, backfill, verify and delete commands.
 - `packages/worker`: Cloudflare Worker with D1 metadata and R2 storage.
+
+## Worker operations
+
+From `packages/worker`, apply the D1 migration to the configured database before deploying:
+
+```sh
+npx wrangler d1 migrations apply rungist --remote
+npx wrangler deploy
+```
+
+Use a dedicated, initially empty R2 bucket for the storage ledger to be accurate. Set `ADMIN_TOKEN` to enable curated publication and administrative deletion, and `IP_HASH_SALT` to key the stored rate-limit identifiers. Both are optional Worker secrets. Exact duplicate traces return a conflict rather than minting another management token.
+
+Deleting a trace removes its JSON and hides its trace URL; shared content-addressed images remain accessible. D1 reserves storage before each R2 write and keeps the reservation on ambiguous upstream failures so the quota fails closed. If a write is interrupted, reconcile `storage_objects` against R2 and trace metadata before removing any leftover reservation.

@@ -10,7 +10,7 @@ function backend(response: unknown): string | undefined {
   for (const piece of response.split(/[.:]/).flatMap(s => [s, s.replace(/^resp_/, '')])) {
     try {
       const decoded = atob(piece.replaceAll('-', '+').replaceAll('_', '/'));
-      const id = decoded.match(/model_id:[\s"']*([\w./-]+)/)?.[1];
+      const id = decoded.match(/model_id:[\s"']*([\w./:@+-]+)/)?.[1];
       if (id) return id;
     } catch (error) { if (error instanceof DOMException && error.name === 'InvalidCharacterError') continue; throw error; }
   }
@@ -82,17 +82,18 @@ export async function parseCodex(raw: string): Promise<ParsedSession> {
     const id = string(p.call_id ?? p.id);
     if (id) { if (seen.has(id)) { count(drops, 'duplicate-tool-call'); continue; } seen.add(id); }
     const completion = id ? completions.get(id) : undefined, output = id ? outputs.get(id) : undefined;
-    const i = completion?.item ?? {}, args = p.type === 'web_search_call' ? record(p.action) : argumentsOf(p.arguments);
+    const i = completion?.item ?? {}, args = p.type === 'web_search_call' ? record(p.action) : argumentsOf(p.arguments, privateKeys, drops);
     const call = makeTool(string(p.name) ?? (p.type === 'web_search_call' ? 'web_search' : 'tool'), args);
     const fuller = content(i.aggregated_output ?? i.output ?? i.stdout) ?? content(record(i.output).content);
     const body = fuller ?? output?.output;
     if (body !== undefined) call.output = body;
     if (body !== output?.output && output?.output) unsafeEvidence.set(call, output.output);
-    const exit = number(i.exit_code ?? i.exitCode);
+    const headerExit = body?.match(/^(?:Process exited with code |Exit code: )(-?\d+)\b/m)?.[1];
+    const exit = number(i.exit_code ?? i.exitCode ?? (headerExit === undefined ? undefined : Number(headerExit)));
     if (exit !== undefined) call.exitCode = exit;
     const duration = i.duration_ms ?? i.durationMs ?? (typeof i.duration === 'number' ? i.duration : typeof record(i.duration).secs === 'number' ? Number(record(i.duration).secs) * 1000 + Number(record(i.duration).nanos ?? 0) / 1e6 : undefined);
     if (typeof duration === 'number' && duration >= 0 && Number.isSafeInteger(Math.round(duration))) call.durationMs = Math.round(duration);
-    const cwd = string(i.cwd ?? args.cwd ?? args.workdir) ?? contextCwd;
+    const cwd = string(i.cwd ?? i.workdir ?? args.cwd ?? args.workdir) ?? contextCwd;
     if (cwd) toolCwds.set(call, cwd);
     const sha = /\bgit\s+commit\b/.test(call.input) ? commitFromOutput(body) : undefined;
     const checkpoint = isCheckpoint(call), boundary = checkpoint || !!sha || isTest(call);

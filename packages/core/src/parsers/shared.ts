@@ -47,15 +47,19 @@ export function content(v: unknown): string | undefined {
   const parts = array(v).flatMap(part => { const p = record(part); return ['input_text', 'output_text', 'text'].includes(String(p.type)) && typeof p.text === 'string' ? [p.text] : []; });
   return parts.length ? parts.join('\n') : undefined;
 }
-export function argumentsOf(v: unknown): Record<string, unknown> {
+export function argumentsOf(v: unknown, privateKeys?: RegExp, drops?: Map<string, number>): Record<string, unknown> {
   if (typeof v !== 'string') return record(v);
-  try { return record(JSON.parse(v)); } catch (error) { if (error instanceof SyntaxError) return {}; throw error; }
+  try { return record(JSON.parse(v, (key, value: unknown) => {
+    if (!privateKeys?.test(key)) return value;
+    if (drops) count(drops, key.startsWith('creator_') ? 'creator_*' : key);
+    return undefined;
+  })); } catch (error) { if (error instanceof SyntaxError) return {}; throw error; }
 }
 export function commandOf(o: Record<string, unknown>): string | undefined {
   return string(o.cmd) ?? string(o.command) ?? (Array.isArray(o.command) && o.command.every(s => typeof s === 'string') ? o.command.join(' ') : undefined);
 }
 export function makeTool(name: string, args: Record<string, unknown>): ToolCall {
-  const category = /^(?:exec_command|shell(?:_command)?|bash|terminal|run_terminal_cmd|write_stdin)$/i.test(name) ? 'shell' : /web|browse|fetch/i.test(name) ? 'web' : /^(?:mcp__|mcp\.)/i.test(name) ? 'mcp' : /search|grep|glob/i.test(name) ? 'search' : /image|screenshot/i.test(name) ? 'image' : /patch|read|write|edit|file/i.test(name) ? 'file' : 'other';
+  const category = /^(?:exec_command|shell(?:_command)?|bash|terminal|run_terminal_cmd|write_stdin)$/i.test(name) ? 'shell' : /^(?:mcp__|mcp\.)/i.test(name) ? 'mcp' : /web|browse|fetch/i.test(name) ? 'web' : /search|grep|glob/i.test(name) ? 'search' : /image|screenshot/i.test(name) ? 'image' : /patch|read|write|edit|file/i.test(name) ? 'file' : 'other';
   return { name, category, input: commandOf(args) ?? string(args.patch) ?? JSON.stringify(args) };
 }
 export const commitFromOutput = (out: string | undefined): string | undefined => out?.match(/^\[[^\]\r\n]+\s([a-f0-9]{7,64})\]\s/m)?.[1];

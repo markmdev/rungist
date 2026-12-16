@@ -2,12 +2,21 @@
   "name": "rungist-workspace",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
-  "workspaces": ["packages/core", "packages/cli", "packages/worker"],
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/cli",
+    "packages/worker"
+  ],
   "scripts": {
     "typecheck": "tsc -b --pretty false",
     "build": "tsc -b",
-    "test": "node --test packages/*/tests/*.test.mjs"
+    "test": "node --test packages/*/tests/*.test.mjs packages/worker/dist/tests/*.test.js"
   },
-  "devDependencies": { "typescript": "~5.9.3", "@types/node": "^22.0.0" }
+  "devDependencies": {
+    "typescript": "~5.9.3",
+    "@types/node": "^22.0.0"
+  }
 }

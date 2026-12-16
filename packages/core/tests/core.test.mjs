@@ -124,3 +124,22 @@ await test('Markdown leads with the warning, includes recovered pitfalls and omi
   assert.ok(md.startsWith(UNTRUSTED_HEADER)); assert.match(md, /\[Step 3\]\(#step-3\).*\[step 5\]\(#step-5\)/);
   assert.match(md, /Playbook \(agent-written\)/); assert.doesNotMatch(md, /raw (failure|success)/);
 });
+
+await test('tool byte limits preserve UTF-8 and strict validation rejects withheld output and dangling assets', async () => {
+  const report = newReport(), r = createRedactor({ repoRoot: root }, report);
+  const call = r.tool({ name: 'tool', category: 'other', input: '€'.repeat(2000), output: '€'.repeat(2000) });
+  assert.equal(call.truncated, true);
+  assert.equal(Buffer.byteLength(call.input), 4095);
+  assert.equal(Buffer.byteLength(call.output), 4095);
+  assert.equal(isOutsideWorkspace(root, 'cat file:///work/private', ''), true);
+  assert.equal(isOutsideWorkspace(root, 'cat file:///work/repo/file', ''), false);
+  assert.equal(isOutsideWorkspace(root, 'cat \\file', '', '\\\\server\\share'), true);
+  const b = await bundle();
+  b.steps[0].tools = [{ ...call, withheld: 'publisher' }];
+  b.provenance.stepHashes = await computeStepHashes(b.steps);
+  assert.deepEqual(await validateBundle(b), { ok: false, error: 'INVALID_REFERENCES' });
+  delete b.steps[0].tools[0].output;
+  b.steps[0].checkpoint = { capturedBy: 'agent', asset: 'f'.repeat(64) };
+  b.provenance.stepHashes = await computeStepHashes(b.steps);
+  assert.deepEqual(await validateBundle(b), { ok: false, error: 'INVALID_REFERENCES' });
+});

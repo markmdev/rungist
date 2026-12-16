@@ -6,6 +6,12 @@
     },
     {
       "path": "./packages/cli"
+    },
+    {
+      "path": "./packages/worker"
+    },
+    {
+      "path": "./packages/worker/tests"
     }
   ]
 }
