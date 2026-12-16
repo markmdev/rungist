@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { canonicalJson, computeRootHash, makeTraceId, MAX_BUNDLE_BYTES, newStep, redactBundle, validateBundle } from '@rungist/core';
+import { canonicalJson, computeRootHash, githubCommitMatches, githubCommitUrl, isTraceId, makeTraceId, MAX_BUNDLE_BYTES, newStep, redactBundle, validateBundle } from '@rungist/core';
 import type { RunGistBundle } from '@rungist/core';
 import { assetFrom, storage, storeAsset } from './assets.js';
 import type { Checkpoint } from './assets.js';
@@ -19,10 +19,9 @@ const usage = `Usage: rungist <checkpoint|publish|backfill|verify|delete>
   backfill --repo dir --bundle file [--screenshots sha:path,...] [--out file]
   verify <url-or-file> [--github]
   delete <url-or-id> --token manageToken [--endpoint url]`;
-const tracePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{16}$/;
 function traceParts(value: URL): { id: string; json: URL } {
   const id = value.pathname.match(/^\/t\/([^/]+?)(?:\.(?:json|md))?\/?$/)?.[1];
-  if (!id || !tracePattern.test(id)) throw new CliError('Invalid trace URL.');
+  if (!id || !isTraceId(id)) throw new CliError('Invalid trace URL.');
   return { id, json: new URL(`/t/${id}.json`, value.origin) };
 }
 function urlOf(value: string): URL {
@@ -65,15 +64,13 @@ async function verifyGithub(bundle: RunGistBundle): Promise<void> {
     if (!s.commit) continue;
     const repoUrl = bundle.sessions[s.session].repo?.url;
     if (!repoUrl) throw new CliError(`Step ${s.index + 1} has no recorded GitHub repository.`);
-    const repo = new URL(repoUrl);
-    const path = repo.pathname.replace(/\.git\/?$/, '').replace(/\/$/, '');
-    if (repo.hostname !== 'github.com' || repo.port || !/^\/[\w.-]+\/[\w.-]+$/.test(path) || path.split('/').some(p => p === '.' || p === '..')) throw new CliError('GitHub verification requires a github.com repository.');
-    const key = `${path}/${s.commit.sha}/${s.commit.committedAt}`;
+    const api = githubCommitUrl(repoUrl, s.commit.sha);
+    if (!api) throw new CliError('GitHub verification requires a github.com repository.');
+    const key = `${api}/${s.commit.committedAt}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const response = await request(new URL(`/repos${path}/commits/${s.commit.sha}`, 'https://api.github.com'), { headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
-    const json = JSON.parse(await limitedText(response));
-    if (json?.sha !== s.commit.sha || Date.parse(json?.commit?.committer?.date) !== Date.parse(s.commit.committedAt)) throw new CliError(`GitHub commit or committer timestamp mismatch at step ${s.index + 1}.`);
+    const response = await request(new URL(api), { headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+    if (!githubCommitMatches(JSON.parse(await limitedText(response)), s.commit)) throw new CliError(`GitHub commit or committer timestamp mismatch at step ${s.index + 1}.`);
   }
   if (!seen.size) console.log('No recorded commits to check on GitHub.');
 }
@@ -161,7 +158,7 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
     } else {
       bundle = await readBundle(source);
       const candidate = basename(source).replace(/\.json$/, '');
-      if (tracePattern.test(candidate)) id = candidate;
+      if (isTraceId(candidate)) id = candidate;
     }
     const hash = await computeRootHash(bundle);
     if (id && makeTraceId(bundle.title, hash) !== id) throw new CliError('Trace ID does not match the computed root hash.');
@@ -174,7 +171,7 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
     const target = needOne(positionals, 'Provide a trace URL or ID.');
     const u = /^https?:\/\//i.test(target) ? urlOf(target) : undefined;
     const id = u ? traceParts(u).id : target;
-    if (!tracePattern.test(id) || !values.token || !/^[\w.-]{16,256}$/.test(values.token)) throw new CliError('A valid trace ID and --token are required.');
+    if (!isTraceId(id) || !values.token || !/^[\w.-]{16,256}$/.test(values.token)) throw new CliError('A valid trace ID and --token are required.');
     if (u && values.endpoint && endpoint(values.endpoint).origin !== u.origin) throw new CliError('The endpoint does not match the trace origin.');
     await request(new URL(`/api/traces/${id}`, u?.origin ?? endpoint(values.endpoint)), { method: 'DELETE', headers: { Authorization: `Bearer ${values.token}` } });
     console.log('Deleted trace.');

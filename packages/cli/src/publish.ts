@@ -2,7 +2,7 @@ import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir, hostname, userInfo } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { canonicalJson, computeStepHashes, MAX_BUNDLE_BYTES, isOutsideWorkspace, isSafeRepoUrl, newReport, newStep, parseClaude, parseCodex, redactBundle, sha256, validateBundle } from '@rungist/core';
+import { canonicalJson, computeStepHashes, MAX_BUNDLE_BYTES, isOutsideWorkspace, isSafeRepoUrl, newReport, newStep, parseSessionText, redactBundle, sessionCwds, sha256, validateBundle } from '@rungist/core';
 import type { ParsedSession, RunGistBundle, RunStep, ToolCall } from '@rungist/core';
 import { inside, readCheckpoints } from './assets.js';
 import type { Assets, Checkpoint } from './assets.js';
@@ -29,8 +29,7 @@ async function parseSession(path: string): Promise<ParsedSession> {
   const info = await stat(path);
   if (!info.isFile() || info.size > MAX_SESSION_BYTES) throw new CliError('Session must be a regular JSONL file no larger than 64 MiB.');
   const bytes = await readFile(path), raw = bytes.toString('utf8');
-  const codex = /(?:^|\n)[^\n]*"type"\s*:\s*"(?:session_meta|turn_context|response_item|token_usage_record)"/.test(raw);
-  const parsed = await (codex ? parseCodex(raw) : parseClaude(raw));
+  const parsed = await parseSessionText(raw);
   parsed.session.rawSha256 = await sha256(bytes);
   return parsed;
 }
@@ -49,17 +48,12 @@ async function discover(repo: string): Promise<string> {
   for (const candidate of candidates.sort((a, b) => b.at - a.at)) {
     const raw = await optionalRead(candidate.path);
     if (!raw) continue;
-    for (const line of raw.split('\n')) {
-      try {
-        const row = JSON.parse(line);
-        const cwd: unknown = row?.type === 'session_meta' || row?.type === 'turn_context' ? row.payload?.cwd : row?.type === 'user' && !row.isSidechain ? row.cwd : undefined;
-        if (typeof cwd === 'string' && isAbsolute(cwd)) {
-          let physical: string;
-          try { physical = await realpath(cwd); } catch (error) { if (isErrno(error, 'ENOENT', 'ENOTDIR', 'EACCES')) continue; throw error; }
-          if (inside(repo, physical)) return candidate.path;
-          break;
-        }
-      } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+    for (const cwd of sessionCwds(raw)) {
+      if (!isAbsolute(cwd)) continue;
+      let physical: string;
+      try { physical = await realpath(cwd); } catch (error) { if (isErrno(error, 'ENOENT', 'ENOTDIR', 'EACCES')) continue; throw error; }
+      if (inside(repo, physical)) return candidate.path;
+      break;
     }
   }
   throw new CliError('No local session matching this repository was found. Pass a JSONL path explicitly.');

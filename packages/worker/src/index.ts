@@ -9,7 +9,7 @@ const ID = '[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{16}';
 const TRACE_LIMIT = 10;
 const ASSET_LIMIT = 60;
 const BUCKET_MS = 60_000;
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://api.github.com; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
 const SAFE_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
 const readHeaders = (type: string) => ({ ...SAFE_HEADERS, 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'X-Robots-Tag': 'noindex' });
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -168,7 +168,7 @@ async function deleteTrace(request: Request, env: Env, id: string): Promise<Resp
   return new Response(null, { status: 204, headers: SAFE_HEADERS });
 }
 const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-async function page(request: Request, url: URL, env: Env, trace?: TraceRow): Promise<Response> {
+async function page(request: Request, url: URL, env: Env, trace?: TraceRow, status = 200): Promise<Response> {
   const asset = await env.ASSETS.fetch(new Request(new URL('/index.html', url), { method: 'GET' }));
   if (!asset.ok) return fail(503, 'PAGE_UNAVAILABLE');
   let html = await asset.text();
@@ -180,7 +180,7 @@ async function page(request: Request, url: URL, env: Env, trace?: TraceRow): Pro
     html = html.includes('<!-- RUNGIST_METADATA -->') ? html.replace('<!-- RUNGIST_METADATA -->', () => meta) : html.replace(/<\/head>/i, () => `${meta}\n</head>`);
     html = html.replace('<!-- RUNGIST_TRACE_LINKS -->', () => `<p><a href="/t/${trace.id}.json">JSON</a> · <a href="/t/${trace.id}.md">Markdown</a></p>`);
   }
-  return new Response(request.method === 'HEAD' ? null : html, { headers: { ...SAFE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer', ...(trace?.listed === 0 ? { 'X-Robots-Tag': 'noindex' } : {}) } });
+  return new Response(request.method === 'HEAD' ? null : html, { status, headers: { ...SAFE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer', ...(trace?.listed === 0 || status === 404 ? { 'X-Robots-Tag': 'noindex' } : {}) } });
 }
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url), path = url.pathname, method = request.method;
@@ -213,7 +213,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (trace && get) {
     const [, id, extension] = trace;
     const metadata = await env.DB.prepare('SELECT id, title, summary, primary_asset, listed FROM traces WHERE id = ? AND deleted_at IS NULL').bind(id).first<TraceRow>();
-    if (!metadata) return fail(404, 'NOT_FOUND');
+    if (!metadata) return extension ? fail(404, 'NOT_FOUND') : page(request, url, env, undefined, 404);
     if (!extension) return page(request, url, env, metadata);
     const obj = await env.BUCKET.get(`traces/${id}.json`);
     if (!obj) return fail(404, 'NOT_FOUND');
@@ -222,6 +222,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   if (path === '/install.sh' && get) return new Response(method === 'HEAD' ? null : INSTALL_SCRIPT, { headers: { ...SAFE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } });
   if (path === '/' && get) return page(request, url, env);
+  if (get && /^\/t\/[^/.]+$/.test(path)) return page(request, url, env, undefined, 404);
   if (/^\/(?:api|t|a)(?:\/|$)/.test(path)) return fail(404, 'NOT_FOUND');
   return env.ASSETS.fetch(request);
 }

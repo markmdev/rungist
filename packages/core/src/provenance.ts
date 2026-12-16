@@ -37,6 +37,7 @@ export async function verifyBundleProvenance(bundle: RunGistBundle, expectedRoot
     return expectedRootHash === undefined || await sha256(canonicalJson(bundle)) === expectedRootHash;
   } catch (error) { if (error instanceof TypeError || error instanceof RangeError) return false; throw error; }
 }
+export const isTraceId = (value: string): boolean => /^[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{16}$/.test(value);
 export function makeTraceId(title: string, rootHash: string): string {
   if (!/^[a-f0-9]{64}$/.test(rootHash)) throw new TypeError('Invalid root hash');
   const slug = title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '') || 'trace';

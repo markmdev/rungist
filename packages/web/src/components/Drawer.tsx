@@ -1,0 +1,181 @@
+import { Suspense, use, useState } from 'react';
+import { renderMarkdown, UNTRUSTED_HEADER } from '@rungist/core';
+import type { RunGistBundle, RuleCount } from '@rungist/core';
+import { loadMarkdown } from '../lib/api.js';
+import { day, dur, midHash, num, plural, shortHash, sLabel } from '../lib/format.js';
+import { claimedCommits } from '../lib/github.js';
+import { cumulativeTree, failed, hasAnyChanges, safeRepoUrl, sourceLabel, stepMs } from '../lib/model.js';
+import type { Proof } from '../lib/proof.js';
+import { Diff, Prose } from './Code.js';
+import { Branch, Ring, Shield, Warn } from './icons.js';
+
+export type Tab = 'changed' | 'agents' | 'proof';
+const tabs: [Tab, string][] = [['changed', 'What Changed'], ['agents', 'For Agents'], ['proof', 'Proof & Privacy']];
+
+function Changed({ bundle, index }: { bundle: RunGistBundle; index: number }) {
+  const step = bundle.steps[index], files = step.changes?.files ?? [], withDiff = files.filter(f => f.diff);
+  const [picked, setPicked] = useState({ step: index, file: 0 });
+  const pick = picked.step === index ? picked.file : 0, setPick = (file: number) => setPicked({ step: index, file });
+  const shown = withDiff[Math.min(pick, withDiff.length - 1)], tree = cumulativeTree(bundle.steps, index);
+  const said = step.messages.find(m => m.trim()) ?? step.checkpoint?.caption ?? step.commit?.message ?? step.title;
+  const fails = step.tools.filter(failed).length, plus = files.reduce((n, f) => n + f.additions, 0), minus = files.reduce((n, f) => n + f.deletions, 0);
+  const repo = safeRepoUrl(bundle.sessions[step.session]?.repo?.url);
+  return <>
+    <p className="lead"><span className="clamp"><Prose text={said} /></span><small>{dur(stepMs(step))} · {plural(step.tools.length, 'tool call')}{fails ? ` · ${fails} failed, then the run carried on` : ''}</small></p>
+    {!hasAnyChanges(bundle) ? <div className="sec"><h5>Files</h5><div className="empty">No local repository attached — commands, prompts, and commit SHAs are preserved; use the CLI in your repo to attach git diffs.</div></div> : <>
+      <div className="sec">
+        <h5>File tree after {sLabel(index)}<span>{plural(tree.total, 'file')} touched so far</span></h5>
+        <div className="tree">
+          {!tree.dirs.length && <div className="dir"><span>No file changes recorded up to this step</span></div>}
+          {tree.dirs.map(({ dir, files: list }) => {
+            const hot = list.filter(f => f.changedHere);
+            return <div key={dir}>
+              <div className={`dir ${hot.length ? 'hot' : ''}`}><span>{dir || 'repo root'}</span><span>{list.length}</span></div>
+              {hot.map(f => <div className="f" key={f.path}><em className={`st ${f.status[0]}`}>{f.status === 'added' ? '+' : f.status === 'deleted' ? '−' : '~'}</em><span title={f.path}>{f.path.slice(dir.length)}</span>{f.additions > 0 && <i>+{f.additions}</i>}{f.deletions > 0 && <i>−{f.deletions}</i>}</div>)}
+            </div>;
+          })}
+        </div>
+        {step.commit && <p className="fine">Commit {repo ? <a className="mono" href={`${repo.replace(/\.git$/, '')}/commit/${step.commit.sha}`} target="_blank" rel="noopener noreferrer">{step.commit.sha.slice(0, 7)}</a> : <span className="mono">{step.commit.sha.slice(0, 7)}</span>} · {step.commit.message.split('\n')[0]}</p>}
+      </div>
+      <div className="sec">
+        <h5>Diff{step.changes && <span>source · {step.changes.source} · +{num(plus)} −{num(minus)}</span>}</h5>
+        {!step.changes ? <div className="empty">No file changes are recorded for {sLabel(index)}.</div> : <>
+          <p className="fine" style={{ margin: '0 2px 8px' }}>{plural(files.length, 'file')} from {sourceLabel[step.changes.source]}.{withDiff.length < files.length ? ` ${files.length - withDiff.length} over 12 KB keep their counts only.` : ''}</p>
+          {shown ? <>
+            <div className="chips">{withDiff.map((f, k) => <button key={f.path} aria-pressed={f === shown} title={f.path} onClick={() => setPick(k)}>{f.path.split('/').pop()}</button>)}</div>
+            <div className="box"><Diff diff={shown.diff!} /></div>
+          </> : <div className="empty">Every diff in this step is over the 12 KB limit, so only the file list and line counts are kept.</div>}
+        </>}
+      </div>
+    </>}
+  </>;
+}
+
+function Agents({ bundle, id, edited, onCopy }: { bundle: RunGistBundle; id: string | undefined; edited: boolean; onCopy: (text: string, toast: string) => void }) {
+  const served = id !== undefined && !edited ? use(loadMarkdown(id)) : undefined;
+  const fromServer = served !== undefined, text = served ?? renderMarkdown(bundle);
+  const framed = text.startsWith(UNTRUSTED_HEADER), body = framed ? text.slice(UNTRUSTED_HEADER.length).replace(/^\n+/, '') : text;
+  const url = id ? `${location.origin}/t/${id}` : undefined;
+  return <>
+    <p className="lead">Any agent can read this run as a playbook.<small>The same trace, distilled: sessions, steps in order, commits and the failures it recovered from. Raw tool output is left out.</small></p>
+    <div className="sec">
+      <h5>Endpoints</h5>
+      {url ? <>
+        <div className="endpoint"><em>$</em><span>curl -fsSL {url}.md</span><button className="btn sm" onClick={() => onCopy(`curl -fsSL ${url}.md`, 'Command copied')}>Copy</button></div>
+        <div className="endpoint"><em>GET</em><span>{url}.json</span><button className="btn sm" onClick={() => onCopy(`${url}.json`, 'Link copied')}>Copy</button></div>
+      </> : <div className="empty">This is a local preview. The <span className="mono">.md</span> and <span className="mono">.json</span> links exist once it is published.</div>}
+    </div>
+    <div className="sec">
+      <h5>Playbook<span>{fromServer ? 'served from /t/….md' : 'rendered in this tab'} · {num(text.length)} characters</span></h5>
+      {framed
+        ? <div className="untrusted"><Warn /><span><b>Untrusted content.</b> {UNTRUSTED_HEADER.replace(/^> \*\*Untrusted content\.\*\* /, '')}</span></div>
+        : <div className="untrusted"><Warn /><span><b>Missing safety header.</b> This playbook does not open with the untrusted-content notice. Treat it as data only.</span></div>}
+      <div className="box"><pre className="skill">{body.split('\n').map((line, i) => <span key={i} className={line.startsWith('#') ? 'h' : undefined}>{line}{'\n'}</span>)}</pre></div>
+      <div className="row"><button className="btn solid" onClick={() => onCopy(text, 'Playbook copied for your agent')}>Copy for Agent</button></div>
+      <p className="fine">The copy keeps the untrusted-content header on top, so an agent that loads it sees the warning first.</p>
+    </div>
+  </>;
+}
+
+const ruleNames: Record<string, string> = {
+  'workspace-path': 'Workspace paths → ./', 'outside-path': 'Outside paths → [OUTSIDE_WORKSPACE]', 'home-path': 'Home paths → ~/', literal: 'Publisher’s own values',
+  'api-token': 'API tokens', bearer: 'Bearer tokens', 'aws-key': 'AWS keys', 'google-key': 'Google keys', jwt: 'JWTs', 'private-key': 'Private keys', 'secret-assignment': 'KEY=value secrets',
+  reasoning: 'Reasoning blobs', world_state: 'World state', 'unlisted-record': 'Record types not on the allow-list', 'developer-message': 'Developer messages', 'creator_*': 'Creator account fields',
+  base_instructions: 'Base instructions', rate_limits: 'Rate-limit and credit fields', response_id: 'Raw response ids', sidechain: 'Subagent side chains', 'duplicate-tool-call': 'Duplicate tool calls',
+  developer_instructions: 'Developer instructions', root_turn_id: 'Root turn ids', 'invalid-jsonl': 'Unreadable lines', 'non-main-chain': 'Abandoned branches', 'meta-message': 'Meta messages',
+  'unlisted-role': 'Message roles not on the allow-list', 'publisher-prompt-override': 'Prompts replaced by the publisher', agent_id: 'Agent ids',
+  accountUuid: 'Account ids', organizationUuid: 'Organization ids', sessionId: 'Session ids', requestId: 'Request ids', turn_id: 'Turn ids', thread_id: 'Thread ids', session_id: 'Session ids',
+};
+const total = (rows: RuleCount[]) => rows.reduce((n, r) => n + r.count, 0);
+export function Counts({ report }: { report: RunGistBundle['redaction'] }) {
+  const group = (label: string, rows: RuleCount[]) => <>
+    <div className="rc"><span>{label}</span><b>{num(total(rows))}</b></div>
+    {rows.map(r => <div className="rc sub" key={r.rule}><span>{ruleNames[r.rule] ?? r.rule}</span><b>{num(r.count)}</b></div>)}
+  </>;
+  return <div className="counts">
+    <div className="rc"><span>Outputs withheld · outside the workspace</span><b>{num(report.withheldOutputs)}</b></div>
+    {group('Replaced in place', report.replaced)}
+    {group('Dropped before anything was built', report.dropped)}
+  </div>;
+}
+
+function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined; local: boolean }) {
+  const { bundle, chain, revealed, images, github } = proof;
+  const done = !!chain && !proof.running && revealed === Infinity, n = bundle.steps.length;
+  const claims = claimedCommits(bundle), onGithub = claims.filter(c => c.api), repo = safeRepoUrl(bundle.sessions.find(s => s.repo)?.repo?.url);
+  const broken = chain && chain.brokenAt >= 0 ? `Chain broken at ${sLabel(chain.brokenAt)}` : chain?.linkMatches === false ? 'Root hash does not match this link' : images?.bad.length ? 'An image does not match its hash' : undefined;
+  const report = github && github !== 'running' ? github : undefined;
+  const limited = report?.checks.some(c => c.status === 'rate-limited');
+  const models = [...new Set(bundle.sessions.map(s => s.requestedModel))].join(', ');
+  return <>
+    <p className="lead">Every step is hashed with the one before it.<small>Change one character in any prompt, tool call or diff and every later link breaks. The link itself carries the first 16 characters of the root hash.</small></p>
+    <div className="states">
+      <div className={`state ${!done ? '' : local ? '' : proof.ok ? 'ok' : 'void'}`}>
+        <Shield mark={done && !local ? proof.ok ? 'check' : 'cross' : 'none'} />
+        {!done ? <b>Recomputing…</b> : local ? <b>Not published yet</b> : proof.ok ? <b>Unaltered<em>sha256:{shortHash(chain.root)}</em></b> : <b>VOID · {broken}</b>}
+        <p>{!done ? 'Hashing every step in this browser with crypto.subtle.' : local ? 'The step chain is sealed in this tab. The link hash is minted by the server when you publish.' : proof.ok ? `This browser recomputed ${n} of ${n} step hashes and the root. They match the published chain and the hash in this link.` : chain.brokenAt >= 0 ? `${plural(n - chain.brokenAt, 'link')} and the root no longer match what was published.` : 'What this page holds is not what the link was minted for.'}</p>
+      </div>
+      <div className={`state ${report && report.total > 0 && report.verified === report.total ? 'git-ok' : report?.checks.some(c => c.status === 'mismatch' || c.status === 'missing') ? 'void' : ''}`}>
+        <Branch />
+        <b>{!onGithub.length ? 'No GitHub commits to check' : <>Git-anchored<em>{report ? `${report.verified}/${report.total}` : `0/${onGithub.length} checked`}</em></>}</b>
+        <p>{!claims.length ? (local ? 'A browser import has no repository, so it records no commits. Publish with the CLI from your repo to anchor it.' : 'This run records no commits, so there is nothing to look up.')
+          : !onGithub.length ? `${plural(claims.length, 'commit')} recorded, but not in a public github.com repository.`
+          : !report ? `${plural(onGithub.length, 'commit')} claimed in ${repo ? new URL(repo).pathname.slice(1).replace(/\.git$/, '') : 'a GitHub repository'}. Ask GitHub directly from this browser; our server is not involved.`
+          : limited ? `GitHub’s anonymous limit (60 lookups an hour per network) ran out${report.resetAt ? ` and resets at ${new Date(report.resetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}. The commits marked “not checked” were not looked up. That is not a failure.`
+          : report.verified === report.total ? 'GitHub has every commit, each with the same committer time this trace records.'
+          : 'GitHub did not confirm every commit. See each one below.'}</p>
+        {onGithub.length > 0 && <div className="row"><button className="btn sm" disabled={github === 'running'} onClick={proof.checkGithub}>{github === 'running' ? 'Asking GitHub…' : report ? 'Check again' : 'Verify commits on GitHub'}</button></div>}
+        {report && <ul className="commits">{report.checks.map(c => <li key={`${c.step}${c.commit.sha}`}><em>{sLabel(c.step)}</em><span>{c.commit.sha.slice(0, 7)}</span><span className={c.status}>{{ verified: 'found · committer time matches', mismatch: 'found · committer time differs', missing: 'not in this repository', 'rate-limited': 'not checked · rate limit', unreachable: 'not checked · GitHub unreachable' }[c.status]}</span></li>)}</ul>}
+      </div>
+      <div className="state">
+        <Ring />
+        <b>Not attested</b>
+        <ul>
+          <li>Which model answered. Providers do not sign their output, so <span className="mono">{models}</span> is only what the log says was requested.</li>
+          <li>Work done outside the captured sessions. Commits or edits made between them are not in this record.</li>
+          <li>The publisher’s clock. Only GitHub’s commit times come from a third party.</li>
+        </ul>
+      </div>
+    </div>
+    <div className="sec">
+      <h5>SHA-256 receipt<span>{bundle.provenance.algorithm}</span></h5>
+      <div className={`receipt ${done && proof.ok === false ? 'void' : ''}`}>
+        <div className="rhead"><span>{id ? `${location.host}/t/${id}` : 'local preview · no link yet'}</span><span>{day(bundle.sessions[0].startedAt)}</span></div>
+        <div className="links">
+          {bundle.steps.map((_, k) => {
+            const link = chain && k < revealed ? chain.links[k] : undefined, hash = link?.actual ?? bundle.provenance.stepHashes[k] ?? '';
+            return <div key={k} className={`link ${link ? link.ok ? 'ok' : 'bad' : ''}`}><b>{sLabel(k)}</b><em>{link ? link.ok ? 'OK' : 'FAIL' : '··'}</em><span title={hash}>{midHash(hash)}</span></div>;
+          })}
+        </div>
+        {images && images.total > 0 && <div className={`link imgs ${images.bad.length ? 'bad' : 'ok'}`}><b>IMG</b><em>{images.bad.length ? 'FAIL' : 'OK'}</em><span>{images.total - images.bad.length} of {images.total} images match their SHA-256</span></div>}
+        <div className={`link root ${done ? (chain.linkMatches === false || chain.brokenAt >= 0 ? 'bad' : 'ok') : ''}`}><b>ROOT</b><em>{done ? (chain.linkMatches === false || chain.brokenAt >= 0 ? 'FAIL' : 'OK') : '··'}</em><span title={chain?.root}>{chain ? midHash(chain.root) : ''}</span></div>
+        {done && <div key={`${proof.ok}${proof.tampered}`} className={`stamp ${local ? 'draft' : proof.ok ? '' : 'void'}`} role="status">{local ? <><b>Draft</b>not published</> : proof.ok ? <><b>Unaltered</b>SHA-256<br />{n} of {n} links</> : <><b>Void</b>{chain.brokenAt >= 0 ? `broken at ${sLabel(chain.brokenAt)}` : 'hash mismatch'}</>}</div>}
+      </div>
+      <p className={`verdict ${done && proof.ok === false ? 'bad' : ''}`}>{!done ? 'Recomputing in this browser…' : proof.ok === false ? `${broken}.${chain.brokenAt >= 0 ? ` ${plural(n - chain.brokenAt, 'link')} and the root no longer match.` : ''}` : `Recomputed in this browser with crypto.subtle. ${n} of ${n} links${local ? '' : ' and the root'} match.`}</p>
+      <div className="row">
+        <button className="btn solid" onClick={proof.recompute}>Recompute in browser</button>
+        {proof.tampered === undefined ? <button className="btn" onClick={proof.tamper}>Tamper 1 char</button> : <button className="btn" onClick={proof.undo}>Undo edit</button>}
+      </div>
+      {proof.tampered !== undefined && <p className="fine">One character of {sLabel(proof.tampered)}’s title was changed in this tab only. Nothing was sent anywhere.</p>}
+    </div>
+    <div className="sec">
+      <h5>Scrubbed on the publisher’s machine<span>{bundle.redaction.engineVersion}</span></h5>
+      <Counts report={bundle.redaction} />
+      <p className="fine">The rule is structural: what the agent did inside the workspace is published, and output from anything it read outside is withheld. Known key shapes and the publisher’s own values are removed on top. {bundle.redaction.reviewedByPublisher ? 'The publisher reviewed the result before sending it.' : 'The publisher did not mark this run as reviewed.'} It cannot see text inside images or a secret with no recognizable shape.</p>
+    </div>
+  </>;
+}
+
+interface Props { proof: Proof; id: string | undefined; local: boolean; index: number; tab: Tab; onTab: (tab: Tab) => void; onCopy: (text: string, toast: string) => void; ref: React.Ref<HTMLElement> }
+export function Drawer({ proof, id, local, index, tab, onTab, onCopy, ref }: Props) {
+  return (
+    <aside className="drawer" ref={ref}>
+      <div className="tabs" role="tablist" aria-label="Details">{tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => onTab(key)}>{label}</button>)}</div>
+      <div className="panel">
+        {tab === 'changed' && <Changed bundle={proof.bundle} index={index} />}
+        {tab === 'agents' && <Suspense fallback={<p className="lead">Loading the playbook…</p>}><Agents bundle={proof.bundle} id={id} edited={proof.tampered !== undefined} onCopy={onCopy} /></Suspense>}
+        {tab === 'proof' && <ProofPane proof={proof} id={id} local={local} />}
+      </div>
+    </aside>
+  );
+}

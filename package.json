@@ -8,11 +8,12 @@
   "workspaces": [
     "packages/core",
     "packages/cli",
-    "packages/worker"
+    "packages/worker",
+    "packages/web"
   ],
   "scripts": {
     "typecheck": "tsc -b --pretty false",
-    "build": "tsc -b",
+    "build": "tsc -b && npm run build --workspace @rungist/web",
     "test": "node --test packages/*/tests/*.test.mjs packages/worker/dist/tests/*.test.js"
   },
   "devDependencies": {

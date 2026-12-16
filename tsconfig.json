@@ -12,6 +12,9 @@
     },
     {
       "path": "./packages/worker/tests"
+    },
+    {
+      "path": "./packages/web"
     }
   ]
 }

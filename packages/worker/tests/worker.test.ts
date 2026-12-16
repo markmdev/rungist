@@ -12,7 +12,7 @@ import type { BindParams, Statement as SqlStatement } from 'sql.js';
 
 const SQL = await initSqlJs();
 const migration = await readFile(new URL('../../migrations/0001_init.sql', import.meta.url), 'utf8');
-const html = await readFile(new URL('../../public/index.html', import.meta.url), 'utf8');
+const html = '<!doctype html>\n<html lang="en">\n<head>\n<title>RunGist</title>\n<!-- RUNGIST_METADATA -->\n</head>\n<body>\n<noscript><!-- RUNGIST_TRACE_LINKS --></noscript>\n</body>\n</html>\n';
 const png = await readFile(new URL('../../../core/tests/fixtures/tiny.png', import.meta.url));
 const jpg = await readFile(new URL('../../../core/tests/fixtures/tiny.jpeg', import.meta.url));
 const at = '2025-12-16T01:00:00.000Z';
@@ -176,6 +176,9 @@ await test('delete authenticates, hides tombstones, releases only trace quota an
   assert.equal((await del({ 'X-Admin-Token': env.ADMIN_TOKEN })).status, 204);
   assert.equal((await post(call, b)).status, 409);
   for (const suffix of ['', '.json', '.md']) assert.equal((await call(`/t/${p.id}${suffix}`)).status, 404);
+  const gone = await call(`/t/${p.id}`), cut = await call('/t/copied-short');
+  for (const res of [gone, cut]) { assert.match(res.headers.get('Content-Type') ?? '', /^text\/html/); assert.equal(res.headers.get('X-Robots-Tag'), 'noindex'); assert.match(res.headers.get('Content-Security-Policy') ?? '', /script-src 'self'/); }
+  assert.equal(cut.status, 404); assert.deepEqual(await (await call(`/t/${p.id}.json`)).json(), { error: 'NOT_FOUND' });
   assert.equal(objects.has(`traces/${p.id}.json`), false);
   assert.equal(await usage(), png.length);
   assert.equal((await call(`/a/${meta.sha256}`)).status, 200);
