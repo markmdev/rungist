@@ -1,0 +1,117 @@
+import { isSafeRepoUrl } from '../validate.js';
+import type { RunStep, ToolCall, Usage } from '../schema.js';
+import { addUsage, argumentsOf, bounds, commitFromOutput, content, count, isCheckpoint, isTest, makeTool, nat, newStep, number, parsedSession, readLines, record, string, timestamp, titleFor, zeroUsage } from './shared.js';
+import type { ParsedSession } from './shared.js';
+
+const privateKeys = /^(?:creator_.*|base_instructions|developer_instructions|world_state|reasoning|rate_limits|response_id|thread_id|session_id|turn_id|root_turn_id)$/;
+const allowed = new Set(['session_meta', 'turn_context', 'response_item', 'token_usage_record', 'event_msg']);
+function backend(response: unknown): string | undefined {
+  if (typeof response !== 'string' || response.length > 8192) return;
+  for (const piece of response.split(/[.:]/).flatMap(s => [s, s.replace(/^resp_/, '')])) {
+    try {
+      const decoded = atob(piece.replaceAll('-', '+').replaceAll('_', '/'));
+      const id = decoded.match(/model_id:[\s"']*([\w./-]+)/)?.[1];
+      if (id) return id;
+    } catch (error) { if (error instanceof DOMException && error.name === 'InvalidCharacterError') continue; throw error; }
+  }
+}
+function tokenUsage(p: Record<string, unknown>): Usage {
+  const u = record(p.usage ?? p.token_usage ?? p);
+  const input = nat(u.input_tokens);
+  const cached = Math.min(input, nat(u.cached_input_tokens ?? u.cache_read_input_tokens ?? record(u.input_tokens_details).cached_tokens));
+  return { calls: number(u.calls ?? p.calls) ?? 1, freshInputTokens: input - cached, cacheReadTokens: cached, outputTokens: nat(u.output_tokens), reasoningTokens: nat(u.reasoning_output_tokens ?? u.reasoning_tokens ?? record(u.output_tokens_details).reasoning_tokens) };
+}
+export async function parseCodex(raw: string): Promise<ParsedSession> {
+  const drops = new Map<string, number>();
+  const backends = new Set<string>();
+  const responseIds = new WeakMap<object, string>();
+  const rows = readLines(raw, drops, privateKeys, function (this: object, key, value) {
+    if (key === 'response_id' && typeof value === 'string') responseIds.set(this, value);
+  }).filter(row => {
+    const p = record(row.payload);
+    const pass = allowed.has(String(row.type)) && (row.type !== 'event_msg' || ['item_completed', 'item.completed'].includes(String(p.type))) &&
+      (row.type !== 'response_item' || ['message', 'function_call', 'function_call_output', 'web_search_call'].includes(String(p.type)));
+    if (!pass) count(drops, p.type === 'reasoning' || p.type === 'world_state' ? String(p.type) : 'unlisted-record');
+    return pass;
+  });
+  const meta = record(rows.find(r => r.type === 'session_meta')?.payload);
+  const times = bounds([...rows.map(r => r.timestamp), meta.timestamp]);
+  const contexts = rows.filter(r => r.type === 'turn_context').map(r => record(r.payload));
+  const completions = new Map<string, { item: Record<string, unknown>; at?: string }>();
+  const outputs = new Map<string, { output: string; at?: string }>();
+  for (const row of rows) {
+    const p = record(row.payload), i = record(p.item), at = timestamp(row.timestamp);
+    if (row.type === 'event_msg' && typeof i.id === 'string') completions.set(i.id, { item: i, ...(at ? { at } : {}) });
+    if (row.type === 'response_item' && p.type === 'function_call_output' && typeof p.call_id === 'string') {
+      const output = content(p.output) ?? content(record(p.output).content) ?? string(record(p.output).text);
+      if (output !== undefined) outputs.set(p.call_id, { output, ...(at ? { at } : {}) });
+    }
+  }
+  const steps: RunStep[] = [];
+  const toolCwds = new WeakMap<ToolCall, string>(), unsafeEvidence = new WeakMap<ToolCall, string>();
+  const commitHints = new Map<RunStep, string>();
+  const seen = new Set<string>(), responses = new Set<string>();
+  let current: RunStep | undefined, closed = false, contextCwd = string(meta.cwd), pending = zeroUsage();
+  const start = (at: string, kind: RunStep['kind'], title: string) => {
+    const s = newStep(at, kind, title);
+    addUsage(s.usage, pending); pending = zeroUsage(); steps.push(s); current = s; closed = false;
+    return s;
+  };
+  for (const row of rows) {
+    const p = record(row.payload), at = timestamp(row.timestamp) ?? times[0];
+    if (row.type === 'turn_context') { contextCwd = string(p.cwd) ?? contextCwd; continue; }
+    if (row.type === 'token_usage_record') {
+      const id = responseIds.get(p) ?? responseIds.get(row);
+      if (id) { if (responses.has(id)) continue; responses.add(id); }
+      const opaque = backend(id);
+      if (opaque) backends.add(opaque);
+      addUsage(current?.usage ?? pending, tokenUsage(p));
+      if (current && at > current.endedAt) current.endedAt = at;
+      continue;
+    }
+    if (row.type !== 'response_item') continue;
+    if (p.type === 'message') {
+      if (p.role !== 'user' && p.role !== 'assistant') { count(drops, p.role === 'developer' ? 'developer-message' : 'unlisted-role'); continue; }
+      const body = content(p.content);
+      if (body === undefined) continue;
+      if (p.role === 'user') start(at, 'prompt', 'User prompt').prompt = body;
+      else { const s = current ?? start(at, 'milestone', 'Agent response'); s.messages.push(body); if (at > s.endedAt) s.endedAt = at; }
+      continue;
+    }
+    if (p.type !== 'function_call' && p.type !== 'web_search_call') continue;
+    const id = string(p.call_id ?? p.id);
+    if (id) { if (seen.has(id)) { count(drops, 'duplicate-tool-call'); continue; } seen.add(id); }
+    const completion = id ? completions.get(id) : undefined, output = id ? outputs.get(id) : undefined;
+    const i = completion?.item ?? {}, args = p.type === 'web_search_call' ? record(p.action) : argumentsOf(p.arguments);
+    const call = makeTool(string(p.name) ?? (p.type === 'web_search_call' ? 'web_search' : 'tool'), args);
+    const fuller = content(i.aggregated_output ?? i.output ?? i.stdout) ?? content(record(i.output).content);
+    const body = fuller ?? output?.output;
+    if (body !== undefined) call.output = body;
+    if (body !== output?.output && output?.output) unsafeEvidence.set(call, output.output);
+    const exit = number(i.exit_code ?? i.exitCode);
+    if (exit !== undefined) call.exitCode = exit;
+    const duration = i.duration_ms ?? i.durationMs ?? (typeof i.duration === 'number' ? i.duration : typeof record(i.duration).secs === 'number' ? Number(record(i.duration).secs) * 1000 + Number(record(i.duration).nanos ?? 0) / 1e6 : undefined);
+    if (typeof duration === 'number' && duration >= 0 && Number.isSafeInteger(Math.round(duration))) call.durationMs = Math.round(duration);
+    const cwd = string(i.cwd ?? args.cwd ?? args.workdir) ?? contextCwd;
+    if (cwd) toolCwds.set(call, cwd);
+    const sha = /\bgit\s+commit\b/.test(call.input) ? commitFromOutput(body) : undefined;
+    const checkpoint = isCheckpoint(call), boundary = checkpoint || !!sha || isTest(call);
+    const prior = current as RunStep | undefined;
+    const cluster = prior && prior.tools.length >= 2 && prior.tools.at(-1)?.category !== call.category;
+    const s = !prior || closed || boundary || cluster || prior.tools.length >= 8 ? start(at, checkpoint ? 'checkpoint' : 'milestone', titleFor(call)) : prior;
+    s.tools.push(call);
+    const end = [s.endedAt, at, completion?.at, output?.at].filter((d): d is string => !!d).sort().at(-1)!;
+    s.endedAt = end;
+    if (sha) commitHints.set(s, sha);
+    if (checkpoint && call.exitCode !== undefined) s.checkpoint = { capturedBy: 'agent' };
+    closed = boundary;
+  }
+  if (!steps.length && pending.calls) start(times[0], 'milestone', 'Recorded usage');
+  const result = await parsedSession(raw, 'codex', string(meta.model_provider ?? meta.provider) ?? 'unknown', string(meta.requested_model ?? contexts.find(c => typeof c.model === 'string')?.model ?? meta.model) ?? 'unknown', times, steps, drops, toolCwds, commitHints, unsafeEvidence);
+  if (backends.size) result.session.backends = backends.size;
+  const version = string(meta.cli_version);
+  if (version) result.session.cliVersion = version;
+  const git = record(meta.git), url = git.repository_url ?? git.url, branch = string(git.branch), startCommit = string(git.commit_hash ?? git.startCommit);
+  if (isSafeRepoUrl(url) && branch && startCommit && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(startCommit)) result.session.repo = { url, branch, startCommit };
+  return result;
+}

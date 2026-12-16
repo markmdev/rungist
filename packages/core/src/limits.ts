@@ -1,0 +1,68 @@
+import type { Asset } from './schema.js';
+export const MAX_BUNDLE_BYTES = 1_500_000;
+export const MAX_STEPS = 400;
+export const MAX_TOOL_IO_BYTES = 4096;
+export const MAX_ASSETS = 24;
+export const MAX_ASSET_BYTES = 1_048_576;
+export const MAX_DIFF_BYTES = 12_000;
+export const MAX_GLOBAL_R2_BYTES = 5_000_000_000;
+const encoder = new TextEncoder();
+export const byteLength = (s: string): number => encoder.encode(s).length;
+export function truncateBytes(s: string, max: number): string {
+  const bytes = encoder.encode(s);
+  if (bytes.length <= max) return s;
+  while ((bytes[max] & 0xc0) === 0x80) max--;
+  return new TextDecoder().decode(bytes.subarray(0, max));
+}
+type Meta = Pick<Asset, 'mediaType' | 'width' | 'height'>;
+export function detectImageMeta(b: Uint8Array): Meta | undefined {
+  if (b.length < 12 || b.length > MAX_ASSET_BYTES) return;
+  const text = new TextDecoder('latin1').decode(b);
+  if (/<\/?(?:html|script|svg|iframe|body)\b|<!doctype\s+html/i.test(text)) return;
+  const view = new DataView(b.buffer, b.byteOffset, b.length);
+  const ascii = (p: number, n: number) => text.slice(p, p + n);
+  const meta = (mediaType: Meta['mediaType'], width: number, height: number): Meta | undefined => width > 0 && height > 0 && width <= 0x7fffffff && height <= 0x7fffffff ? { mediaType, width, height } : undefined;
+  if (b[0] === 137 && ascii(1, 7) === 'PNG\r\n\x1a\n') {
+    if (b.length < 45 || view.getUint32(8) !== 13 || ascii(12, 4) !== 'IHDR') return;
+    let data = false;
+    for (let p = 8; p + 12 <= b.length;) {
+      const n = view.getUint32(p), tag = ascii(p + 4, 4), end = p + 12 + n;
+      if (end > b.length || !/^[A-Za-z]{4}$/.test(tag) || (tag === 'IHDR' && p !== 8)) return;
+      if (tag === 'IDAT' && n > 0) data = true;
+      if (tag === 'IEND') return n === 0 && end === b.length && data ? meta('image/png', view.getUint32(16), view.getUint32(20)) : undefined;
+      p = end;
+    }
+  } else if (b[0] === 255 && b[1] === 216) {
+    let p = 2, scan = false, size: Meta | undefined;
+    while (p < b.length) {
+      if (b[p++] !== 255) { if (scan) continue; return; }
+      while (b[p] === 255) p++;
+      const marker = b[p++];
+      if (scan && (marker === 0 || (marker >= 208 && marker <= 215))) continue;
+      if (marker === 217) return scan && p === b.length ? size : undefined;
+      if (marker === 216 || marker === 0 || p + 2 > b.length) return;
+      const n = view.getUint16(p);
+      if (n < 2 || p + n > b.length) return;
+      if ([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(marker) && n >= 8) size = meta('image/jpeg', view.getUint16(p + 5), view.getUint16(p + 3));
+      if (marker === 218) scan = true;
+      p += n;
+    }
+  } else if (ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP' && view.getUint32(4, true) + 8 === b.length) {
+    let canvas: Meta | undefined, image: Meta | undefined, frames = false;
+    const le24 = (p: number) => b[p] + (b[p + 1] << 8) + (b[p + 2] << 16);
+    let p = 12;
+    for (; p + 8 <= b.length;) {
+      const tag = ascii(p, 4), n = view.getUint32(p + 4, true), s = p + 8;
+      p = s + n + (n & 1);
+      if (p > b.length || ((n & 1) && b[p - 1] !== 0)) return;
+      if (tag === 'VP8X' && n === 10 && s === 20) canvas = meta('image/webp', le24(s + 4) + 1, le24(s + 7) + 1);
+      if (tag === 'VP8 ' && n >= 10 && !(b[s] & 1) && b[s + 3] === 157 && b[s + 4] === 1 && b[s + 5] === 42) image = meta('image/webp', view.getUint16(s + 6, true) & 16383, view.getUint16(s + 8, true) & 16383);
+      if (tag === 'VP8L' && n >= 5 && b[s] === 47 && !(b[s + 4] & 224)) {
+        const bits = view.getUint32(s + 1, true);
+        image = meta('image/webp', (bits & 16383) + 1, ((bits >>> 14) & 16383) + 1);
+      }
+      if (tag === 'ANMF' && n >= 24 && canvas && (b[20] & 2)) frames = true;
+    }
+    if (p === b.length && (image || frames)) return canvas ?? image;
+  }
+}
