@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { canonicalJson, makeTraceId, sha256, validateBundle } from '@rungist/core';
+import { canonicalJson, detectImageMeta, makeTraceId, sha256, validateBundle } from '@rungist/core';
 import { claimedCommits, verifyCommits } from '../dist/lib/github.js';
 import { diffLines, tokenize } from '../dist/lib/highlight.js';
 import { Drafting, draft, readSession } from '../dist/lib/importer.js';
-import { cumulativeTree, openingStep, recovered, reel } from '../dist/lib/model.js';
+import { REEL_LABEL_GAP, cumulativeTree, openingStep, recovered, reel, reelLabels, units } from '../dist/lib/model.js';
 import { Player } from '../dist/lib/player.js';
 import { ProofCheck } from '../dist/lib/proof.js';
 import { sampleClaude, sampleCodex } from '../dist/lib/samples.js';
-import { tamperStep, tamperTarget, verifyChain } from '../dist/lib/verify.js';
+import { tamperStep, tamperTarget, verifyAssets, verifyChain } from '../dist/lib/verify.js';
 
 globalThis.cancelAnimationFrame ??= () => {};
 const bytes = text => new TextEncoder().encode(text);
@@ -182,4 +182,133 @@ await test('the page shell keeps the Worker injection points and has nothing inl
   assert.match(page, /<title>[^<]*<\/title>/);
   assert.ok(page.includes('<!-- RUNGIST_METADATA -->') && page.includes('<!-- RUNGIST_TRACE_LINKS -->'));
   assert.doesNotMatch(page, /<script(?![^>]*\ssrc=)|<style|\sstyle=|\son[a-z]+=|https?:\/\//i);
+});
+
+await test('a commit GitHub has, but made outside the claiming session, is not counted as anchored', async () => {
+  const bundle = await local('codex.jsonl', sampleCodex());
+  bundle.sessions[0].repo = { url: 'https://github.com/octocat/Hello-World', branch: 'master', startCommit: 'a'.repeat(40) };
+  const inside = { sha: 'b'.repeat(40), message: 'Made in this run', committedAt: bundle.steps[0].endedAt };
+  const borrowed = { sha: 'c'.repeat(40), message: 'Built by my agent today', committedAt: '2012-03-06T23:06:50.000Z' };
+  bundle.steps[0] = { ...bundle.steps[0], commit: inside };
+  bundle.steps[1] = { ...bundle.steps[1], commit: borrowed };
+  const report = await verifyCommits(bundle, async url => {
+    const commit = [inside, borrowed].find(c => url.endsWith(c.sha));
+    return new Response(JSON.stringify({ sha: commit.sha, commit: { committer: { date: commit.committedAt } } }), { status: 200 });
+  });
+  assert.deepEqual(report.checks.map(c => [c.steps, c.status]), [[[0], 'verified'], [[1], 'outside-session']]);
+  assert.deepEqual([report.verified, report.total], [1, 2]);
+  bundle.steps[2] = { ...bundle.steps[2], commit: inside };
+  bundle.steps[3] = { ...bundle.steps[3], session: 1, commit: inside };
+  bundle.sessions[1] = { ...bundle.sessions[0], startedAt: '2026-12-18T09:00:00.000Z', endedAt: '2026-12-18T09:05:00.000Z' };
+  const shared = await verifyCommits(bundle, async url => new Response(JSON.stringify({ sha: url.split('/').at(-1), commit: { committer: { date: url.endsWith(inside.sha) ? inside.committedAt : borrowed.committedAt } } }), { status: 200 }));
+  assert.deepEqual(shared.checks.map(c => [c.steps, c.status]), [[[0, 2, 3], 'outside-session'], [[1], 'outside-session']]);
+  assert.equal(shared.verified, 0);
+});
+
+const pixel = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+const withImage = async () => {
+  const bundle = await local('codex.jsonl', sampleCodex());
+  bundle.assets = [{ sha256: await sha256(pixel), bytes: pixel.length, ...detectImageMeta(pixel) }];
+  const served = canonicalJson(bundle);
+  return { id: makeTraceId(bundle.title, await sha256(served)), bundle, served };
+};
+const serveImages = async (trace, respond) => {
+  const real = globalThis.fetch, seen = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  globalThis.fetch = async url => { await gate; return respond(url); };
+  try {
+    const check = new ProofCheck(trace);
+    check.subscribe(() => seen.push(check.snapshot()));
+    const waiting = await until(check, state => !state.running && state.chain !== undefined);
+    release();
+    const settled = await until(check, state => state.images !== 'checking' && state.ok !== undefined);
+    return { waiting, settled, seen };
+  } finally { globalThis.fetch = real; }
+};
+
+await test('an image that fails to download voids the seal, and nothing reads as unaltered before images are checked', async () => {
+  const trace = await withImage(), [asset] = trace.bundle.assets;
+  const offline = async () => { throw new TypeError('Failed to fetch'); };
+  assert.deepEqual(await verifyAssets(trace.bundle, offline), { total: 1, bad: [asset.sha256], unread: 1 });
+  assert.deepEqual(await verifyAssets(trace.bundle, async () => undefined), { total: 1, bad: [asset.sha256], unread: 1 });
+  assert.deepEqual(await verifyAssets(trace.bundle, async () => pixel.map((byte, i) => i === 50 ? byte ^ 1 : byte)), { total: 1, bad: [asset.sha256], unread: 0 });
+  await assert.rejects(verifyAssets(trace.bundle, async () => { throw new RangeError('unexpected'); }), RangeError);
+
+  const failed = await serveImages(trace, offline);
+  assert.deepEqual([failed.waiting.chain.ok, failed.waiting.images, failed.waiting.ok], [true, 'checking', undefined]);
+  assert.deepEqual([failed.settled.ok, failed.settled.images], [false, { total: 1, bad: [asset.sha256], unread: 1 }]);
+  assert.equal(failed.seen.some(state => state.ok === true), false);
+
+  const missing = await serveImages(trace, async () => new Response('{"error":"NOT_FOUND"}', { status: 404 }));
+  assert.deepEqual([missing.settled.ok, missing.settled.images.unread], [false, 1]);
+
+  const intact = await serveImages(trace, async url => { assert.equal(url, `/a/${asset.sha256}`); return new Response(pixel); });
+  assert.equal(intact.waiting.ok, undefined);
+  assert.deepEqual([intact.settled.ok, intact.settled.images], [true, { total: 1, bad: [], unread: 0 }]);
+  assert.equal(intact.seen.some(state => state.ok === true && state.images === 'checking'), false);
+});
+
+const session = (cwd, commands) => {
+  const rows = [];
+  let clock = 0;
+  const push = (type, payload) => rows.push(JSON.stringify({ timestamp: new Date(Date.UTC(2026, 11, 17, 9, 0, clock += 7)).toISOString(), type, payload }));
+  push('session_meta', { cwd, cli_version: '0.177.1', model_provider: 'fireworks-ai' });
+  push('turn_context', { model: 'nexus/auto', cwd });
+  push('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Tidy the landing page repo.' }] });
+  for (const [i, [cmd, output]] of commands.entries()) {
+    push('response_item', { type: 'function_call', name: 'exec_command', call_id: `call_${i}`, arguments: JSON.stringify({ cmd }) });
+    push('event_msg', { type: 'item_completed', item: { id: `call_${i}`, aggregated_output: output, exit_code: 0, duration: { secs: 0, nanos: 4e8 }, cwd } });
+    push('response_item', { type: 'function_call_output', call_id: `call_${i}`, output: `Process exited with code 0\n${output}` });
+    push('token_usage_record', { usage: { input_tokens: 1000, cached_input_tokens: 900, output_tokens: 50 } });
+  }
+  return rows.join('\n') + '\n';
+};
+
+await test('the browser import removes the account name from the session folder and every email address', async () => {
+  const commands = [
+    ['whoami', 'ada'],
+    ['git log -1 --format=%an%n%ae', 'Ada Lovelace\nada.lovelace@private.example'],
+    ['git log -2 --format=%ae', 'grace@navy.example\n4821+octo@users.noreply.github.com'],
+    ['git remote -v', 'origin\tgit@github.com:example/landing.git (fetch)'],
+    ['ls -l README.md', '-rw-r--r--  1 ada  staff  120 Dec 17 09:00 README.md\nadapter.ts'],
+  ];
+  const homes = { ada: ['', 'Users', 'ada', 'code', 'landing'].join('/'), linus: ['', 'home', 'linus', 'landing'].join('/'), hopper: ['C:', 'Users', 'hopper', 'landing'].join('\\') };
+  const read = await readSession('mac.jsonl', bytes(session(homes.ada, commands)));
+  assert.deepEqual(read.identity.toSorted(), ['ada', 'ada.lovelace@private.example', 'grace@navy.example']);
+  const result = await draft(read, { title: 'Tidy', summary: '', literals: [] });
+  assert.equal(result.ok, true);
+  const outputs = result.bundle.steps.flatMap(s => s.tools).map(t => t.output);
+  assert.deepEqual(outputs.slice(0, 3), ['[REDACTED]', 'Ada Lovelace\n[REDACTED]', '[REDACTED]\n4821+octo@users.noreply.github.com']);
+  assert.match(outputs[3], /git@github\.com:example\/landing\.git/);
+  assert.match(outputs[4], /1 \[REDACTED\]  staff[^]*\nadapter\.ts$/);
+  assert.doesNotMatch(canonicalJson(result.bundle), /private\.example|navy\.example|\bada\b/);
+  assert.equal(result.bundle.redaction.replaced.find(r => r.rule === 'literal').count, 4);
+  assert.equal((await validateBundle(result.bundle)).ok, true);
+
+  for (const [user, cwd] of [['linus', homes.linus], ['hopper', homes.hopper]]) {
+    const other = await readSession(`${user}.jsonl`, bytes(session(cwd, [['whoami', user], ['npm test', '14 passed']])));
+    assert.deepEqual(other.identity, [user]);
+    const sealed = await draft(other, { title: 'Tidy', summary: '', literals: [] });
+    assert.equal(sealed.ok, true);
+    assert.equal(sealed.bundle.steps.flatMap(s => s.tools)[0].output, '[REDACTED]');
+    assert.doesNotMatch(canonicalJson(sealed.bundle), new RegExp(user));
+  }
+  const sharedFolder = await readSession('shared.jsonl', bytes(session(['', 'Users', 'Shared', 'landing'].join('/'), [['npm test', '14 passed']])));
+  assert.deepEqual(sharedFolder.identity, []);
+});
+
+await test('reel labels keep a minimum gap at phone width whichever step is current', async () => {
+  const bundle = await local('codex.jsonl', sampleCodex());
+  const steps = Array.from({ length: 27 }, (_, i) => bundle.steps[i % bundle.steps.length]);
+  const total = steps.reduce((n, s) => n + units(s), 0);
+  let at = 0;
+  const starts = steps.map(s => { const x = at / total; at += units(s); return x; });
+  for (const width of [286, 660]) for (const current of starts.keys()) {
+    const labels = reelLabels(starts, current, width), shown = labels.filter(l => l.shown).sort((a, b) => a.left - b.left);
+    assert.equal(labels[current].shown, true);
+    assert.ok(shown.length >= 3);
+    assert.ok(shown.every(l => l.left >= 0 && l.right <= width));
+    for (const [i, label] of shown.entries()) if (i) assert.ok(label.left - shown[i - 1].right >= REEL_LABEL_GAP, `width ${width}, current S${current + 1}`);
+  }
 });

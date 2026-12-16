@@ -100,20 +100,27 @@ export function Counts({ report }: { report: RunGistBundle['redaction'] }) {
 }
 
 function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined; local: boolean }) {
-  const { bundle, chain, revealed, images, github } = proof;
-  const done = !!chain && !proof.running && revealed === Infinity, n = bundle.steps.length;
+  const { bundle, chain, revealed, github } = proof;
+  const images = proof.images === 'checking' ? undefined : proof.images, matched = images ? images.total - images.bad.length : 0;
+  const done = !!chain && !proof.running && revealed === Infinity, n = bundle.steps.length, settled = done && proof.ok !== undefined;
   const claims = claimedCommits(bundle), onGithub = claims.filter(c => c.api), repo = safeRepoUrl(bundle.sessions.find(s => s.repo)?.repo?.url);
-  const broken = chain && chain.brokenAt >= 0 ? `Chain broken at ${sLabel(chain.brokenAt)}` : chain?.linkMatches === false ? 'Root hash does not match this link' : images?.bad.length ? 'An image does not match its hash' : undefined;
+  const broken = chain && chain.brokenAt >= 0 ? `Chain broken at ${sLabel(chain.brokenAt)}` : chain?.linkMatches === false ? 'Root hash does not match this link' : images?.unread ? 'An image could not be verified' : images?.bad.length ? 'An image does not match its hash' : undefined;
   const report = github && github !== 'running' ? github : undefined;
-  const limited = report?.checks.some(c => c.status === 'rate-limited');
+  const limited = report?.checks.some(c => c.status === 'rate-limited'), outside = report?.checks.filter(c => c.status === 'outside-session').length ?? 0;
   const models = [...new Set(bundle.sessions.map(s => s.requestedModel))].join(', ');
   return <>
     <p className="lead">Every step is hashed with the one before it.<small>Change one character in any prompt, tool call or diff and every later link breaks. The link itself carries the first 16 characters of the root hash.</small></p>
     <div className="states">
-      <div className={`state ${!done ? '' : local ? '' : proof.ok ? 'ok' : 'void'}`}>
-        <Shield mark={done && !local ? proof.ok ? 'check' : 'cross' : 'none'} />
-        {!done ? <b>Recomputing…</b> : local ? <b>Not published yet</b> : proof.ok ? <b>Unaltered<em>sha256:{shortHash(chain.root)}</em></b> : <b>VOID · {broken}</b>}
-        <p>{!done ? 'Hashing every step in this browser with crypto.subtle.' : local ? 'The step chain is sealed in this tab. The link hash is minted by the server when you publish.' : proof.ok ? `This browser recomputed ${n} of ${n} step hashes and the root. They match the published chain and the hash in this link.` : chain.brokenAt >= 0 ? `${plural(n - chain.brokenAt, 'link')} and the root no longer match what was published.` : 'What this page holds is not what the link was minted for.'}</p>
+      <div className={`state ${!settled || local ? '' : proof.ok ? 'ok' : 'void'}`}>
+        <Shield mark={settled && !local ? proof.ok ? 'check' : 'cross' : 'none'} />
+        {!done ? <b>Recomputing…</b> : local ? <b>Not published yet</b> : proof.ok === undefined ? <b>Verifying images…</b> : proof.ok ? <b>Unaltered<em>sha256:{shortHash(chain.root)}</em></b> : <b>VOID · {broken}</b>}
+        <p>{!done ? 'Hashing every step in this browser with crypto.subtle.' : local ? 'The step chain is sealed in this tab. The link hash is minted by the server when you publish.'
+          : proof.ok === undefined ? `The step hashes match. Downloading ${plural(bundle.assets.length, 'image')} to check each against its SHA-256.`
+          : proof.ok ? `This browser recomputed ${n} of ${n} step hashes and the root${images?.total ? ` and hashed ${plural(images.total, 'image')}` : ''}. They match the published chain and the hash in this link.`
+          : chain.brokenAt >= 0 ? `${plural(n - chain.brokenAt, 'link')} and the root no longer match what was published.`
+          : chain.linkMatches === false || !images ? 'What this page holds is not what the link was minted for.'
+          : images.unread ? `${plural(images.unread, 'image')} could not be downloaded, so this browser cannot confirm what was published. ${matched} of ${images.total} images match.`
+          : `${matched} of ${images.total} images match their SHA-256. The rest are not the bytes that were published.`}</p>
       </div>
       <div className={`state ${report && report.total > 0 && report.verified === report.total ? 'git-ok' : report?.checks.some(c => c.status === 'mismatch' || c.status === 'missing') ? 'void' : ''}`}>
         <Branch />
@@ -122,10 +129,11 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
           : !onGithub.length ? `${plural(claims.length, 'commit')} recorded, but not in a public github.com repository.`
           : !report ? `${plural(onGithub.length, 'commit')} claimed in ${repo ? new URL(repo).pathname.slice(1).replace(/\.git$/, '') : 'a GitHub repository'}. Ask GitHub directly from this browser; our server is not involved.`
           : limited ? `GitHub’s anonymous limit (60 lookups an hour per network) ran out${report.resetAt ? ` and resets at ${new Date(report.resetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}. The commits marked “not checked” were not looked up. That is not a failure.`
-          : report.verified === report.total ? 'GitHub has every commit, each with the same committer time this trace records.'
+          : report.verified === report.total ? 'GitHub has every commit, each with the same committer time this trace records, inside the session that claims it.'
+          : outside && report.verified + outside === report.total ? `${plural(outside, 'commit')} on GitHub ${outside === 1 ? 'was' : 'were'} made outside the session that claims ${outside === 1 ? 'it' : 'them'}. Anyone can cite a public commit, so ${outside === 1 ? 'it does' : 'they do'} not anchor this run.`
           : 'GitHub did not confirm every commit. See each one below.'}</p>
         {onGithub.length > 0 && <div className="row"><button className="btn sm" disabled={github === 'running'} onClick={proof.checkGithub}>{github === 'running' ? 'Asking GitHub…' : report ? 'Check again' : 'Verify commits on GitHub'}</button></div>}
-        {report && <ul className="commits">{report.checks.map(c => <li key={`${c.step}${c.commit.sha}`}><em>{sLabel(c.step)}</em><span>{c.commit.sha.slice(0, 7)}</span><span className={c.status}>{{ verified: 'found · committer time matches', mismatch: 'found · committer time differs', missing: 'not in this repository', 'rate-limited': 'not checked · rate limit', unreachable: 'not checked · GitHub unreachable' }[c.status]}</span></li>)}</ul>}
+        {report && <ul className="commits">{report.checks.map(c => <li key={`${c.steps[0]}${c.commit.sha}`}><em>{sLabel(c.steps[0])}</em><span>{c.commit.sha.slice(0, 7)}</span><span className={c.status}>{{ verified: 'found · committer time matches', 'outside-session': 'exists on GitHub · committed outside this run', mismatch: 'found · committer time differs', missing: 'not in this repository', 'rate-limited': 'not checked · rate limit', unreachable: 'not checked · GitHub unreachable' }[c.status]}</span></li>)}</ul>}
       </div>
       <div className="state">
         <Ring />
@@ -134,6 +142,7 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
           <li>Which model answered. Providers do not sign their output, so <span className="mono">{models}</span> is only what the log says was requested.</li>
           <li>Work done outside the captured sessions. Commits or edits made between them are not in this record.</li>
           <li>The publisher’s clock. Only GitHub’s commit times come from a third party.</li>
+          <li>That this session produced these commits (only commit existence and GitHub’s committer time are checked).</li>
         </ul>
       </div>
     </div>
@@ -147,11 +156,12 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
             return <div key={k} className={`link ${link ? link.ok ? 'ok' : 'bad' : ''}`}><b>{sLabel(k)}</b><em>{link ? link.ok ? 'OK' : 'FAIL' : '··'}</em><span title={hash}>{midHash(hash)}</span></div>;
           })}
         </div>
-        {images && images.total > 0 && <div className={`link imgs ${images.bad.length ? 'bad' : 'ok'}`}><b>IMG</b><em>{images.bad.length ? 'FAIL' : 'OK'}</em><span>{images.total - images.bad.length} of {images.total} images match their SHA-256</span></div>}
+        {proof.images === 'checking' && <div className="link imgs"><b>IMG</b><em>··</em><span>Verifying {plural(bundle.assets.length, 'image')}…</span></div>}
+        {images && images.total > 0 && <div className={`link imgs ${images.bad.length ? 'bad' : 'ok'}`}><b>IMG</b><em>{images.bad.length ? 'FAIL' : 'OK'}</em><span>{matched} of {images.total} images match{images.unread ? ` · ${images.unread} not downloaded` : ' their SHA-256'}</span></div>}
         <div className={`link root ${done ? (chain.linkMatches === false || chain.brokenAt >= 0 ? 'bad' : 'ok') : ''}`}><b>ROOT</b><em>{done ? (chain.linkMatches === false || chain.brokenAt >= 0 ? 'FAIL' : 'OK') : '··'}</em><span title={chain?.root}>{chain ? midHash(chain.root) : ''}</span></div>
-        {done && <div key={`${proof.ok}${proof.tampered}`} className={`stamp ${local ? 'draft' : proof.ok ? '' : 'void'}`} role="status">{local ? <><b>Draft</b>not published</> : proof.ok ? <><b>Unaltered</b>SHA-256<br />{n} of {n} links</> : <><b>Void</b>{chain.brokenAt >= 0 ? `broken at ${sLabel(chain.brokenAt)}` : 'hash mismatch'}</>}</div>}
+        {settled && <div key={`${proof.ok}${proof.tampered}`} className={`stamp ${local ? 'draft' : proof.ok ? '' : 'void'}`} role="status">{local ? <><b>Draft</b>not published</> : proof.ok ? <><b>Unaltered</b>SHA-256<br />{n} of {n} links</> : <><b>Void</b>{chain.brokenAt >= 0 ? `broken at ${sLabel(chain.brokenAt)}` : chain.linkMatches !== false && images?.unread ? <>image<br />unverified</> : 'hash mismatch'}</>}</div>}
       </div>
-      <p className={`verdict ${done && proof.ok === false ? 'bad' : ''}`}>{!done ? 'Recomputing in this browser…' : proof.ok === false ? `${broken}.${chain.brokenAt >= 0 ? ` ${plural(n - chain.brokenAt, 'link')} and the root no longer match.` : ''}` : `Recomputed in this browser with crypto.subtle. ${n} of ${n} links${local ? '' : ' and the root'} match.`}</p>
+      <p className={`verdict ${done && proof.ok === false ? 'bad' : ''}`}>{!done ? 'Recomputing in this browser…' : proof.ok === undefined ? 'The step hashes match. Checking images against their SHA-256…' : proof.ok === false ? `${broken}.${chain.brokenAt >= 0 ? ` ${plural(n - chain.brokenAt, 'link')} and the root no longer match.` : ''}` : `Recomputed in this browser with crypto.subtle. ${n} of ${n} links${local ? '' : ' and the root'} match.`}</p>
       <div className="row">
         <button className="btn solid" onClick={proof.recompute}>Recompute in browser</button>
         {proof.tampered === undefined ? <button className="btn" onClick={proof.tamper}>Tamper 1 char</button> : <button className="btn" onClick={proof.undo}>Undo edit</button>}
@@ -161,7 +171,7 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
     <div className="sec">
       <h5>Scrubbed on the publisher’s machine<span>{bundle.redaction.engineVersion}</span></h5>
       <Counts report={bundle.redaction} />
-      <p className="fine">The rule is structural: what the agent did inside the workspace is published, and output from anything it read outside is withheld. Known key shapes and the publisher’s own values are removed on top. {bundle.redaction.reviewedByPublisher ? 'The publisher reviewed the result before sending it.' : 'The publisher did not mark this run as reviewed.'} It cannot see text inside images or a secret with no recognizable shape.</p>
+      <p className="fine">The rule is structural: what the agent did inside the workspace is published, and output from any command that named a path outside it is withheld. Known key shapes and the publisher’s own values are removed on top. {bundle.redaction.reviewedByPublisher ? 'The publisher reviewed the result before sending it.' : 'The publisher did not mark this run as reviewed.'} It cannot see text inside images or a secret with no recognizable shape.</p>
     </div>
   </>;
 }

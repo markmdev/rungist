@@ -1,17 +1,35 @@
 import { computeStepHashes, isOutsideWorkspace, isSafeRepoUrl, newReport, parseSessionText, redactBundle, sessionCwds, sha256, validateBundle } from '@rungist/core';
 import type { ParsedSession, RunGistBundle, RunStep, ToolCall } from '@rungist/core';
 
-export interface LocalSession { name: string; bytes: number; parsed: ParsedSession; workspace: string | undefined }
+export interface LocalSession { name: string; bytes: number; parsed: ParsedSession; workspace: string | undefined; identity: string[] }
 export interface Edits { title: string; summary: string; literals: string[]; prompt?: string }
 export type Draft = { ok: true; bundle: RunGistBundle; promptStep: number } | { ok: false; error: string };
 
+const homeFolder = /^(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]Users[\\/])([^\\/]+)/i;
+const sharedFolders = new Set(['shared', 'public']);
+const emailAddress = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const publicAddress = /^git@|[@.]noreply\.github\.com$/i;
+function eachString(value: unknown, visit: (text: string) => void): void {
+  if (typeof value === 'string') visit(value);
+  else if (value && typeof value === 'object') for (const inner of Object.values(value)) eachString(inner, visit);
+}
+function identityValues(parsed: ParsedSession, cwds: readonly string[]): string[] {
+  const found = new Set<string>();
+  const folders = [...cwds, ...parsed.steps.flatMap(step => step.tools.map(tool => parsed.toolCwds.get(tool) ?? ''))];
+  for (const folder of folders) {
+    const user = homeFolder.exec(folder)?.[1];
+    if (user && !sharedFolders.has(user.toLowerCase())) found.add(user);
+  }
+  eachString([parsed.session, parsed.steps], text => { for (const [email] of text.matchAll(emailAddress)) if (!publicAddress.test(email)) found.add(email); });
+  return [...found];
+}
 export async function readSession(name: string, bytes: Uint8Array): Promise<LocalSession> {
   const raw = new TextDecoder().decode(bytes);
   const parsed = await parseSessionText(raw);
   parsed.session.rawSha256 = await sha256(bytes);
-  let workspace: string | undefined;
-  for (const cwd of sessionCwds(raw)) if (/^(?:[A-Za-z]:[\\/]|\/)/.test(cwd)) { workspace = cwd; break; }
-  return { name, bytes: bytes.length, parsed, workspace };
+  const cwds = [...sessionCwds(raw)];
+  const workspace = cwds.find(cwd => /^(?:[A-Za-z]:[\\/]|\/)/.test(cwd));
+  return { name, bytes: bytes.length, parsed, workspace, identity: identityValues(parsed, cwds) };
 }
 export function defaultTitle(local: LocalSession): string {
   const prompt = local.parsed.steps.find(s => s.prompt !== undefined)?.prompt?.split('\n').find(line => line.trim())?.trim();
@@ -19,7 +37,7 @@ export function defaultTitle(local: LocalSession): string {
   return title.length <= 72 ? title : `${title.slice(0, 71).replace(/\s+\S*$/, '')}…`;
 }
 export async function draft(local: LocalSession, edits: Edits): Promise<Draft> {
-  const { parsed, workspace } = local;
+  const { parsed, workspace, identity } = local;
   const cwds = new WeakMap<ToolCall, string>(), outside = new WeakSet<ToolCall>();
   const steps: RunStep[] = parsed.steps.map(step => {
     const copy = { ...step };
@@ -41,7 +59,7 @@ export async function draft(local: LocalSession, edits: Edits): Promise<Draft> {
     redaction: { ...newReport(), dropped: parsed.dropped.map(d => ({ ...d })), reviewedByPublisher: true },
     provenance: { algorithm: 'sha256-chain-v1', stepHashes: [] },
   };
-  const clean = redactBundle(bundle, { ...(workspace ? { repoRoot: workspace } : {}), literalValues: edits.literals }, cwds, outside);
+  const clean = redactBundle(bundle, { ...(workspace ? { repoRoot: workspace } : {}), literalValues: [...identity, ...edits.literals] }, cwds, outside);
   for (const session of clean.sessions) if (session.repo && (!isSafeRepoUrl(session.repo.url) || session.repo.url.includes('[REDACTED]'))) delete session.repo;
   clean.provenance.stepHashes = await computeStepHashes(clean.steps);
   const checked = await validateBundle(clean);

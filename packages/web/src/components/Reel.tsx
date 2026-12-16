@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import type { RunGistBundle } from '@rungist/core';
 import { dur, sLabel } from '../lib/format.js';
-import { commandOf, failed, units } from '../lib/model.js';
+import { commandOf, failed, reelLabels, units } from '../lib/model.js';
 import type { ReelCall } from '../lib/model.js';
 import type { Player, Snapshot } from '../lib/player.js';
 import { Pause, Play } from './icons.js';
@@ -31,13 +31,7 @@ export function Transport({ bundle, calls, metric, player, now }: Props) {
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
-  const gap = 27 / width, edge = 1 - 30 / width;
-  const labelled = useMemo(() => {
-    const keep = new Set<number>();
-    let last = -1;
-    for (const [i, x] of starts.entries()) if (x - last >= gap && Math.abs(x - starts[now.step]) >= gap && x <= edge) { keep.add(i); last = x; }
-    return keep;
-  }, [starts, now.step, gap, edge]);
+  const labels = useMemo(() => reelLabels(starts, now.step, width), [starts, now.step, width]);
   const bars = slots.map((c, i) => <i key={i} className={!c ? 'z' : failed(c.call) ? 'e' : ''} style={{ height: `${c ? c.height : 0}%` }} />);
   const at = (e: PointerEvent) => { const r = e.currentTarget.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
   const hover = (x: number) => {
@@ -54,7 +48,7 @@ export function Transport({ bundle, calls, metric, player, now }: Props) {
         onPointerDown={e => { dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); player.pause(); player.seek(at(e)); }}
         onPointerMove={e => { const x = at(e); if (dragging.current) player.seek(x); hover(x); }}
         onPointerUp={() => { dragging.current = false; }} onPointerCancel={() => { dragging.current = false; }} onPointerLeave={() => setTip(undefined)}>
-        <div className="marks">{starts.map((x, i) => <span key={i} className={`${i === now.step ? 'on' : labelled.has(i) ? '' : 'quiet'} ${x > edge ? 'end' : ''}`} style={{ left: `${x * 100}%` }}>{sLabel(i)}</span>)}</div>
+        <div className="marks">{starts.map((x, i) => <span key={i} className={`${i === now.step ? 'on' : labels[i].shown ? '' : 'quiet'} ${labels[i].flipped ? 'end' : ''}`} style={{ left: `${x * 100}%` }}>{sLabel(i)}</span>)}</div>
         <div className={`bars ${dense ? 'dense' : ''}`}>{bars}</div>
         <div className={`bars lit ${dense ? 'dense' : ''}`} ref={lit}>{bars}</div>
         <div className="flags">{slots.map((c, i) => c?.flag ? <i key={i} className={c.flag === 'commit' ? 'c' : ''} style={{ left: `${(i + .5) / total * 100}%` }} /> : null)}</div>

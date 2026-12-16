@@ -3,12 +3,12 @@ import { loadAsset } from './api.js';
 import { verifyCommits } from './github.js';
 import type { GithubReport } from './github.js';
 import { tamperStep, tamperTarget, verifyAssets, verifyChain } from './verify.js';
-import type { ChainResult } from './verify.js';
+import type { ChainResult, ImageCheck } from './verify.js';
 
 export interface Trace { id: string | undefined; bundle: RunGistBundle; served: string | undefined }
 export interface ProofState {
   bundle: RunGistBundle; chain: ChainResult | undefined; revealed: number; running: boolean; tampered: number | undefined;
-  images: { total: number; bad: string[] } | undefined; github: GithubReport | 'running' | undefined; ok: boolean | undefined;
+  images: ImageCheck | 'checking' | undefined; github: GithubReport | 'running' | undefined; ok: boolean | undefined;
 }
 export interface Proof extends ProofState { recompute: () => void; tamper: () => void; undo: () => void; checkGithub: () => void }
 
@@ -16,15 +16,16 @@ export class ProofCheck {
   private state: ProofState;
   private listeners = new Set<() => void>();
   private turn = 0;
+  private imageTurn = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
   constructor(private trace: Trace) {
     this.state = { bundle: trace.bundle, chain: undefined, revealed: Infinity, running: true, tampered: undefined, images: undefined, github: undefined, ok: undefined };
     void this.run(trace.bundle, trace.served, false);
-    if (trace.id && trace.bundle.assets.length) void verifyAssets(trace.bundle, loadAsset).then(images => this.set({ images }));
+    this.checkImages();
   }
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
   snapshot = (): ProofState => this.state;
-  recompute = (): void => { void this.run(this.state.bundle, this.state.tampered === undefined ? this.trace.served : undefined, true); };
+  recompute = (): void => { this.checkImages(); void this.run(this.state.bundle, this.state.tampered === undefined ? this.trace.served : undefined, true); };
   tamper = (): void => {
     const step = tamperTarget(this.trace.bundle), bundle = tamperStep(this.trace.bundle, step);
     this.set({ bundle, tampered: step });
@@ -35,8 +36,14 @@ export class ProofCheck {
 
   private set(patch: Partial<Omit<ProofState, 'ok'>>): void {
     const next = { ...this.state, ...patch };
-    this.state = { ...next, ok: next.chain ? next.chain.ok && !next.images?.bad.length : undefined };
+    this.state = { ...next, ok: !next.chain ? undefined : !next.chain.ok ? false : next.images === 'checking' ? undefined : !next.images?.bad.length };
     for (const listener of this.listeners) listener();
+  }
+  private checkImages(): void {
+    if (!this.trace.id || !this.trace.bundle.assets.length) return;
+    const mine = ++this.imageTurn;
+    this.set({ images: 'checking' });
+    void verifyAssets(this.trace.bundle, loadAsset).then(images => { if (mine === this.imageTurn) this.set({ images }); });
   }
   private async run(bundle: RunGistBundle, served: string | undefined, animate: boolean): Promise<void> {
     const mine = ++this.turn;

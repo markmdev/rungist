@@ -1,5 +1,6 @@
 import { commitFromOutput, isSafeRepoUrl, isTest } from '@rungist/core';
 import type { FileChange, RunGistBundle, RunStep, ToolCall, Usage } from '@rungist/core';
+import { sLabel } from './format.js';
 
 export const failed = (call: ToolCall): boolean => call.exitCode !== undefined && call.exitCode !== 0;
 export const units = (step: RunStep): number => Math.max(1, step.tools.length);
@@ -43,6 +44,23 @@ export function reel(bundle: RunGistBundle): { calls: ReelCall[]; metric: 'time'
     }
   }
   return { calls, metric };
+}
+
+export interface ReelLabel { shown: boolean; flipped: boolean; left: number; right: number }
+export const REEL_LABEL_GAP = 6;
+export function reelLabels(starts: readonly number[], current: number, width: number): ReelLabel[] {
+  const labels = starts.map((x, i) => {
+    const at = x * width, wide = 5 + 5.7 * sLabel(i).length, flipped = at + wide > width;
+    return { shown: i === current, flipped, left: flipped ? at - wide : at, right: flipped ? at : at + wide };
+  });
+  const clear = (a: ReelLabel, b: ReelLabel | undefined): boolean => !b || a.left - b.right >= REEL_LABEL_GAP || b.left - a.right >= REEL_LABEL_GAP;
+  let last: ReelLabel | undefined;
+  for (const [i, label] of labels.entries()) {
+    if (i !== current && (!clear(label, last) || !clear(label, labels[current]))) continue;
+    label.shown = true;
+    last = label;
+  }
+  return labels;
 }
 
 export interface TreeFile extends FileChange { changedHere: boolean }

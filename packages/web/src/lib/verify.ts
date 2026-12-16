@@ -22,11 +22,14 @@ export function tamperStep(bundle: RunGistBundle, index: number): RunGistBundle 
 }
 export const tamperTarget = (bundle: RunGistBundle): number => Math.min(4, bundle.steps.length - 1);
 
-export async function verifyAssets(bundle: RunGistBundle, read: (sha256: string) => Promise<Uint8Array | undefined>): Promise<{ total: number; bad: string[] }> {
+export interface ImageCheck { total: number; bad: string[]; unread: number }
+export async function verifyAssets(bundle: RunGistBundle, read: (sha256: string) => Promise<Uint8Array | undefined>): Promise<ImageCheck> {
   const bad: string[] = [];
+  let unread = 0;
   for (const asset of bundle.assets) {
-    const bytes = await read(asset.sha256);
+    const bytes = await read(asset.sha256).catch((error: unknown) => { if (error instanceof TypeError) return undefined; throw error; });
+    if (!bytes) unread++;
     if (!bytes || !await validateAssetBytes(asset, bytes)) bad.push(asset.sha256);
   }
-  return { total: bundle.assets.length, bad };
+  return { total: bundle.assets.length, bad, unread };
 }

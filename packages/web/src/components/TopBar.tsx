@@ -12,11 +12,12 @@ export function TopBar({ current, proof, featured, onOpen, onHome, onImport, onC
   const close = () => { setMenu(false); setMore(false); };
   useDocumentEvent('pointerdown', e => { if (!(e.target instanceof Element && e.target.closest('.switch,.menu,.more,.pop'))) close(); }, menu || more);
   useDocumentEvent('keydown', e => { if (e.key === 'Escape') close(); }, menu || more);
-  const done = proof?.chain && !proof.running && proof.revealed === Infinity;
-  const seal = !current || !proof || !done ? { cls: 'pending', label: 'Verifying', mark: 'none' as const }
+  const done = proof?.chain && !proof.running && proof.revealed === Infinity && proof.ok !== undefined;
+  const unread = proof?.images !== 'checking' && proof?.chain?.linkMatches !== false && !!proof?.images?.unread;
+  const seal = !current || !proof || !done ? { cls: 'pending', label: 'Verifying…', mark: 'none' as const }
     : current.local ? { cls: 'pending', label: 'Local preview', mark: 'none' as const }
     : proof.ok ? { cls: '', label: 'Unaltered', mark: 'check' as const }
-    : { cls: 'void', label: proof.chain!.brokenAt >= 0 ? `VOID · broken at ${sLabel(proof.chain!.brokenAt)}` : 'VOID · hash mismatch', mark: 'cross' as const };
+    : { cls: 'void', label: proof.chain!.brokenAt >= 0 ? `VOID · broken at ${sLabel(proof.chain!.brokenAt)}` : unread ? 'VOID · image unverified' : 'VOID · hash mismatch', mark: 'cross' as const };
   const act = (run: () => void) => () => { setMore(false); run(); };
   return (
     <header className="bar">
