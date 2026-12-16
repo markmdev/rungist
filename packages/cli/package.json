@@ -1,0 +1,1 @@
+{"name":"@rungist/cli","version":"0.1.0","type":"module","bin":{"rungist":"./dist/bin.js"},"dependencies":{"@rungist/core":"0.1.0"},"files":["dist"]}
