@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { canonicalJson, makeTraceId, sha256 } from '@rungist/core';
+
+const run = promisify(execFile);
+const bin = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
+const png = fileURLToPath(new URL('../../core/tests/fixtures/tiny.png', import.meta.url));
+const invoke = (repo, ...args) => run(process.execPath, [bin, ...args], { cwd: repo });
+const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+const jsonl = (path, rows) => writeFile(path, rows.map(x => JSON.stringify(x)).join('\n'));
+async function setup(t) {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), 'rungist-test-')));
+  t.after(() => rm(temp, { force: true, recursive: true }));
+  const repo = join(temp, 'repo'); git(temp, 'init', '-q', '-b', 'main', repo);
+  git(repo, 'config', 'user.email', 'publisher@example.test'); git(repo, 'config', 'user.name', 'Publisher');
+  git(repo, 'remote', 'add', 'origin', 'https://github.com/example/demo.git');
+  await writeFile(join(repo, 'app.txt'), 'before\n');
+  git(repo, 'add', 'app.txt'); git(repo, 'commit', '-qm', 'base');
+  const startCommit = git(repo, 'rev-parse', 'HEAD');
+  await writeFile(join(repo, 'app.txt'), 'after\n'); git(repo, 'commit', '-qam', 'improve app');
+  const sha = git(repo, 'rev-parse', 'HEAD');
+  const stamp = n => `2025-12-01T12:00:${String(n).padStart(2,'0')}Z`;
+  const code = join(repo, 'rollout-codex.jsonl'), claude = join(repo, 'claude.jsonl');
+  const event = (n, type, payload) => ({ timestamp: stamp(n), type, payload });
+  const call = (n, id, cmd) => event(n, 'response_item', { type: 'function_call', name: 'exec_command', call_id: id, arguments: JSON.stringify({ cmd, workdir: repo }) });
+  const output = (n, id, value) => event(n, 'response_item', { type: 'function_call_output', call_id: id, output: value });
+  await writeFile(join(temp, 'private.txt'), 'private test data');
+  await symlink(join(temp, 'private.txt'), join(repo, 'link.txt'));
+  await writeFile(join(repo, '.env'), 'LAUNCH_CODE="river signal"\n');
+  await jsonl(code, [
+    event(0, 'session_meta', { cwd: repo, provider: 'fireworks', git: { repository_url: 'https://github.com/example/demo.git', branch: 'main', commit_hash: startCommit } }),
+    event(1, 'turn_context', { model: 'nexus-auto' }),
+    event(2, 'response_item', { type: 'message', role: 'user', content: 'private original prompt' }),
+    call(3, 'outside', `cat ${join(temp, 'private.txt')}`), output(4, 'outside', 'hidden outside evidence'),
+    call(5, 'link', 'cat link.txt'), output(6, 'link', 'hidden symlink evidence'),
+    event(7, 'response_item', { type: 'message', role: 'assistant', content: 'river signal publisher@example.test custom-private' }),
+    call(8, 'git', 'git commit -m improve'), output(9, 'git', `[main ${sha.slice(0, 8)}] improve app`),
+  ]);
+  await jsonl(claude, [
+    { type: 'user', uuid: 'u', timestamp: stamp(10), cwd: repo, message: { content: 'another private prompt' } },
+    { type: 'assistant', uuid: 'a', parentUuid: 'u', timestamp: stamp(11), cwd: repo, message: { model: 'claude-example', content: [{ type: 'text', text: 'Completed.' }] } },
+  ]);
+  return { repo, code, claude, sha };
+}
+
+await test('checkpoint, chronological dry-run merge, Git diffs, redaction, verify and tamper rejection', async t => {
+  const { repo, code, claude, sha } = await setup(t);
+  const out = join(repo, 'bundle.json');
+  await invoke(repo, 'checkpoint', 'Verified image', '--image', png, '--tests', 'pass', '--test-summary', '2 checks');
+  const result = await invoke(repo, 'publish', claude, code, '--title', 'Evolution', '--dry-run', '--out', out, '--public-prompt', 'Public request', '--redact-literal', 'custom-private');
+  assert.match(result.stdout, /2 sessions.*1 assets/); assert.match(result.stdout, /2 outputs withheld/);
+  assert.match(result.stdout, /Dry run/);
+  const bytes = await readFile(out, 'utf8'), b = JSON.parse(bytes);
+  assert.equal(bytes, canonicalJson(b));
+  assert.deepEqual(b.sessions.map(s => s.agent), ['codex', 'claude-code']);
+  assert.equal(b.sessions[0].rawSha256, await sha256(await readFile(code)));
+  const commit = b.steps.find(s => s.changes?.source === 'git');
+  assert.equal(commit.commit.sha, sha);
+  assert.match(commit.changes.files[0].diff, /-before\n\+after/);
+  assert.equal(b.steps[0].prompt, 'Public request'); assert.equal(b.steps[0].promptEdited, true);
+  assert.doesNotMatch(bytes, /river signal|publisher@example\.test|custom-private|private (?:original|prompt)|hidden (?:outside|symlink) evidence/);
+  assert.deepEqual(b.steps.at(-1).checkpoint.tests, { status: 'pass', summary: '2 checks' });
+  assert.equal(b.steps.at(-1).checkpoint.asset, b.assets[0].sha256);
+  assert.match((await invoke(repo, 'verify', out)).stdout, /Verified/);
+  await writeFile(out, bytes.replace('Public request','Public requesT'));
+  await assert.rejects(invoke(repo, 'verify', out), { code: 1 });
+  await writeFile(out, bytes.replace('Evolution', 'EvolutioN'));
+  await assert.rejects(invoke(repo, 'verify', out), { code: 1 });
+  await writeFile(out, bytes);
+  const backfill = join(repo, 'backfill.json');
+  await invoke(repo, 'backfill', '--repo', repo, '--bundle', out, '--screenshots', `${sha}:${png}`, '--out', backfill);
+  const filled = JSON.parse(await readFile(backfill));
+  assert.equal(filled.steps.find(s => s.changes?.source === 'git').checkpoint.capturedBy, 'backfill');
+  assert.notDeepEqual(filled.provenance.stepHashes, b.provenance.stepHashes);
+  await invoke(repo, 'verify', backfill);
+});
+
+await test('publish uploads exact bytes, verify checks URL hash, delete uses manage token and trailer preserves HEAD', async t => {
+  const { repo, code, sha } = await setup(t);
+  const uploads = new Map();
+  const token = 'manage_test_xxxxxxxxxx';
+  let stored, traceId, deleted = false;
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    if (req.method === 'PUT') { uploads.set(req.url.split('/').at(-1), body); res.writeHead(201).end(); }
+    else if (req.method === 'POST') {
+      stored = body.toString();
+      const rootHash = await sha256(body); traceId = makeTraceId(JSON.parse(stored).title, rootHash);
+      res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: traceId, rootHash, manageToken: token }));
+    } else if (req.method === 'GET' && !deleted) res.writeHead(200, { 'Content-Type': 'application/json' }).end(stored);
+    else if (req.method === 'DELETE' && req.url === `/api/traces/${traceId}` && req.headers.authorization === `Bearer ${token}`) { deleted = true; res.writeHead(204).end(); }
+    else res.writeHead(404).end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const endpoint = `http://127.0.0.1:${server.address().port}`;
+  await invoke(repo, 'checkpoint', 'Image', '--image', png);
+  const result = await invoke(repo, 'publish', code, '--endpoint', endpoint, '--write-trailer');
+  assert.match(result.stdout, new RegExp(token));
+  const b = JSON.parse(stored); assert.equal(stored, canonicalJson(b));
+  assert.deepEqual(uploads.get(b.assets[0].sha256), await readFile(png));
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), sha);
+  assert.match(git(repo, 'notes', '--ref=rungist', 'show'), /RunGist:/);
+  await invoke(repo, 'verify', `${endpoint}/t/${traceId}.md`);
+  await assert.rejects(invoke(repo, 'verify', `${endpoint}/t/bad-${'0'.repeat(16)}`), { code: 1 });
+  await invoke(repo, 'delete', `${endpoint}/t/${traceId}`, '--token', token);
+  assert.equal(deleted, true);
+});
