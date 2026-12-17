@@ -110,6 +110,7 @@ export async function parseClaude(raw: string): Promise<ParsedSession> {
       if (change && s.changes?.files.some(f => f.path === change.path)) s = start(at, 'milestone', titleFor(call));
       if (sha) commitHints.set(s, sha);
       if (isCheckpoint(call) && result && result.part.is_error !== true) s.checkpoint = { capturedBy: 'agent' };
+      if (!s.tools.length && s.title === 'Agent response') s.title = titleFor(call, cwd);
       s.tools.push(call);
       if (result && result.at > s.endedAt) s.endedAt = result.at;
       if (change) (s.changes ??= { source: 'tool', files: [] }).files.push(change);

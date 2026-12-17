@@ -3,11 +3,12 @@ import type { Featured } from '../lib/api.js';
 import { plural, short, shortHash, sLabel } from '../lib/format.js';
 import type { Proof } from '../lib/proof.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
+import { Fit } from './Fit.js';
 import { Chain, Chevron, Copy, Dots, Logo, Shield, Upload } from './icons.js';
 
-interface Current { id: string | undefined; title: string; owner: string | undefined; step: number; steps: number; local: boolean }
-interface Props { current?: Current; proof?: Proof; featured: Featured[]; onOpen: (id: string) => void; onHome: () => void; onImport: () => void; onCopyAgent: () => void; onCopyLink: () => void; onSeal: () => void }
-export function TopBar({ current, proof, featured, onOpen, onHome, onImport, onCopyAgent, onCopyLink, onSeal }: Props) {
+interface Current { id: string | undefined; title: string; owner: string | undefined; step: number; steps: number; local: boolean; nexus: string | undefined }
+interface Props { current?: Current; proof?: Proof; featured: Featured[]; onOpen: (id: string) => void; onHome: () => void; onImport: () => void; onCopyAgent: () => void; onCopyLink: () => void; onSeal: () => void; onNexus: () => void }
+export function TopBar({ current, proof, featured, onOpen, onHome, onImport, onCopyAgent, onCopyLink, onSeal, onNexus }: Props) {
   const [menu, setMenu] = useState(false), [more, setMore] = useState(false);
   const close = () => { setMenu(false); setMore(false); };
   useDocumentEvent('pointerdown', e => { if (!(e.target instanceof Element && e.target.closest('.switch,.menu,.more,.pop'))) close(); }, menu || more);
@@ -19,14 +20,14 @@ export function TopBar({ current, proof, featured, onOpen, onHome, onImport, onC
     : proof.ok ? { cls: '', label: 'Unaltered', mark: 'check' as const }
     : { cls: 'void', label: proof.chain!.brokenAt >= 0 ? `VOID · broken at ${sLabel(proof.chain!.brokenAt)}` : unread ? 'VOID · image unverified' : 'VOID · hash mismatch', mark: 'cross' as const };
   const act = (run: () => void) => () => { setMore(false); run(); };
-  return (
+  return <>
     <header className="bar">
       <a className="brand" href="/" aria-label="RunGist home" onClick={e => { e.preventDefault(); onHome(); }}><Logo /><b>RunGist</b></a>
       <nav className="crumb" aria-label="Trace">
         {current && <>
           {current.owner && <><span className="sep">/</span><span className="who">{current.owner}</span></>}
           <span className="sep">/</span>
-          <button className="switch" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><span>{current.title}</span><Chevron /></button>
+          <button className="switch" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Fit text={current.title} /><Chevron /></button>
           <span className="sep">/</span><span className="stepno">Step {current.step + 1} of {current.steps}</span>
         </>}
       </nav>
@@ -53,5 +54,9 @@ export function TopBar({ current, proof, featured, onOpen, onHome, onImport, onC
         <button className="more" aria-label="More actions" aria-expanded={more} onClick={() => setMore(!more)}><Dots /></button>
       </div>
     </header>
-  );
+    <div className="pitch">
+      <p><b>GitHub Gist for coding-agent runs</b> — replayable, redacted, tamper-evident build receipts for PR reviews and client handoffs.</p>
+      {current?.nexus && <button className="nx-chip" title="Open Telemetry for this run’s Fireworks Nexus sessions" onClick={onNexus}><i className="nx-mark" />{current.nexus}</button>}
+    </div>
+  </>;
 }

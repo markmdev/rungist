@@ -70,34 +70,70 @@ export const commitFromOutput = (out: string | undefined): string | undefined =>
 export const isCheckpoint = (tool: ToolCall): boolean => /(?:^|[\s/])rungist\s+checkpoint\b/.test(tool.input);
 export const isTest = (tool: ToolCall): boolean => /(?:^|[\s;&|])(?:npm\s+(?:run\s+)?(?:test|build|typecheck)|vitest|tsc|pytest|cargo\s+test|wrangler\s+deploy)\b/.test(tool.input);
 export const excerpt = (text: string, limit: number): string => text.trim().replace(/\s+/g, ' ').slice(0, limit);
-export const commitTitle = (commit: NonNullable<RunStep['commit']>): string => `Commit: ${Array.from(commit.message.split(/\r?\n/, 1)[0]).slice(0, 52).join('')}`;
+export function truncateWords(text: string, max: number): string {
+  const clean = text.trim().replace(/\s+/g, ' ');
+  if (max <= 0) return '';
+  if (clean.length <= max) return clean;
+  let boundary = 0;
+  for (const match of clean.matchAll(/\s+|[,;:.!?](?=\s)|[–—]/g)) {
+    const end = match.index + (/^\s/.test(match[0]) ? 0 : match[0].length);
+    if (end >= max) break;
+    boundary = end;
+  }
+  return `${clean.slice(0, boundary).trimEnd()}…`;
+}
+export const commitTitle = (commit: NonNullable<RunStep['commit']>): string => {
+  const subject = commit.message.split(/\r?\n/, 1)[0].trim();
+  return subject ? `Commit: ${truncateWords(subject, 48)}` : 'Commit changes';
+};
+export function assistantTitle(messages: string[]): string | undefined {
+  for (const message of messages) {
+    const text = message.replace(/```[\s\S]*?(?:```|$)/g, '').replace(/`[^`]*`/g, '')
+      .replace(/!?(?:\[([^\]]*)\])\([^)]*\)/g, '$1')
+      .replace(/\[(?:OUTSIDE_WORKSPACE|REDACTED)\]|(?:^|\s)[^\s]*[\\/][^\s]*/g, ' ')
+      .replace(/^[\s#>*-]+/, '').replace(/[*_~`]/g, '');
+    const clause = text.split(/\r?\n|[.!?,;:](?=\s|$)/, 1)[0].trim();
+    if (/\p{L}/u.test(clause) && !/^run\s+(?:python3?\b|poll running process\b|set\s+-|cd\b|\[command withheld\b)/i.test(clause)) return truncateWords(clause, 56);
+  }
+}
 export function toolFiles(tool: ToolCall): string[] {
   if (tool.category !== 'file') return [];
   return [...new Set([...tool.input.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm),
     ...tool.input.matchAll(/"(?:file_path|path)"\s*:\s*"([^"\n]+)"/g)].map(match => match[1].trim()).filter(Boolean))];
 }
 export function titleFor(tool: ToolCall, cwd?: string): string {
+  if (tool.withheld === 'outside-workspace') return 'Inspect outside path';
   if (isCheckpoint(tool)) return 'Capture checkpoint';
   if (commitFromOutput(tool.output) && /\bgit\s+commit\b/.test(tool.input)) return 'Commit changes';
-  const files = toolFiles(tool);
+  const files = toolFiles(tool).map(path => cwd && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path)
+    .filter(path => !/^(?:[\\/]|[A-Za-z]:|~|\$|\[)|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(path));
   if (files.length) {
     const adding = /^\*\*\* Add File:/m.test(tool.input) && !/^\*\*\* (?:Update|Delete) File:/m.test(tool.input);
-    const pkg = files[0].match(/(?:^|\/)(packages\/[\w.-]+)\//)?.[1];
-    const target = adding && pkg && files.every(path => (`/${path}`).includes(`/${pkg}/`)) ? pkg : files[0];
+    const pkg = files[0].match(/^(?:\.\/)?(packages\/[\w.-]+)\//)?.[1];
+    const target = pkg && files.length > 1 && files.every(path => path.replace(/^\.\//, '').startsWith(`${pkg}/`)) ? pkg : files[0];
     const action = adding ? (target === pkg ? 'Scaffold' : 'Add') : /read/i.test(tool.name) ? 'Read' : 'Edit';
-    return excerpt(`${action} ${target}`, 100);
+    return truncateWords(`${action} ${target}`, 56);
   }
   if (tool.category === 'shell') {
-    const cmd = tool.input.trim().split(/\r?\n/, 1)[0];
+    const input = tool.input.trim();
+    const cmd = /^[\s\S]*?<<[^\r\n]*/.exec(input)?.[0] ?? input;
     const pkg = cmd.match(/(?:packages\/|@rungist\/)([\w.-]+)/)?.[1] ?? cwd?.match(/(?:^|\/)packages\/([\w.-]+)/)?.[1];
+    const build = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?build\b/.test(cmd);
+    const typecheck = /\b(?:typecheck|tsc)\b/.test(cmd);
     if (/\bwrangler\s+dev\b/.test(cmd)) return 'Run wrangler dev smoke test';
-    if (/\bwrangler\s+deploy\b/.test(cmd)) return 'Deploy with Wrangler';
-    if (pkg && isTest(tool)) {
-      const action = /\b(?:typecheck|tsc)\b/.test(cmd) ? 'Typecheck' : /\bbuild\b/.test(cmd) ? 'Build' : 'Test';
-      return `${action} packages/${pkg}`;
-    }
-    return `Run ${excerpt(cmd, 96)}`;
+    if (/\bwrangler\s+deploy\b/.test(cmd)) return 'Deploy Cloudflare Worker';
+    if (/\bplaywright\s+test\b/.test(cmd)) return 'Run Playwright verification';
+    if (build && typecheck) return 'Build & typecheck';
+    if (pkg && isTest(tool)) return truncateWords(`${typecheck ? 'Typecheck' : build ? 'Build' : 'Test'} packages/${pkg}`, 56);
+    if (typecheck) return 'Typecheck project';
+    if (build) return 'Build project';
+    if (isTest(tool)) return 'Run tests';
+    if (/\bgit\s+status\b/.test(cmd)) return 'Inspect git status';
+    if (/^write_stdin$/i.test(tool.name) || cmd === 'poll running process') return 'Check running command';
+    if (/\bpython3?\b[^\r\n]*<<-?\s*['"\w]/.test(cmd)) return 'Run verification script';
+    return 'Run command';
   }
-  return tool.name.replaceAll('_', ' ').slice(0, 100);
+  if (tool.category === 'file') return /read/i.test(tool.name) ? 'Read file' : 'Update files';
+  return truncateWords(tool.name.replaceAll('_', ' '), 56) || 'Use tool';
 }
 export const newStep = (at: string, kind: RunStep['kind'], title: string): RunStep => ({ index: 0, session: 0, kind, title, startedAt: at, endedAt: at, messages: [], tools: [], usage: zeroUsage() });

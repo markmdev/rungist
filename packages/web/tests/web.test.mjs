@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { canonicalJson, detectImageMeta, makeTraceId, sha256, validateBundle } from '@rungist/core';
+import { NexusCard } from '../dist/components/Nexus.js';
+import { TopBar } from '../dist/components/TopBar.js';
+import { clipWords, fitWords } from '../dist/lib/format.js';
 import { claimedCommits, verifyCommits } from '../dist/lib/github.js';
 import { diffLines, tokenize } from '../dist/lib/highlight.js';
-import { Drafting, draft, readSession } from '../dist/lib/importer.js';
-import { REEL_LABEL_GAP, cumulativeTree, openingStep, recovered, reel, reelLabels, units } from '../dist/lib/model.js';
+import { Drafting, defaultTitle, draft, readSession } from '../dist/lib/importer.js';
+import { REEL_LABEL_GAP, cumulativeTree, nexusFacts, openingStep, recovered, reel, reelLabels, units } from '../dist/lib/model.js';
 import { Player } from '../dist/lib/player.js';
 import { ProofCheck } from '../dist/lib/proof.js';
 import { sampleClaude, sampleCodex } from '../dist/lib/samples.js';
@@ -249,13 +254,13 @@ await test('an image that fails to download voids the seal, and nothing reads as
   assert.equal(intact.seen.some(state => state.ok === true && state.images === 'checking'), false);
 });
 
-const session = (cwd, commands) => {
+const session = (cwd, commands, prompt = 'Tidy the landing page repo.') => {
   const rows = [];
   let clock = 0;
   const push = (type, payload) => rows.push(JSON.stringify({ timestamp: new Date(Date.UTC(2026, 11, 17, 9, 0, clock += 7)).toISOString(), type, payload }));
   push('session_meta', { cwd, cli_version: '0.177.1', model_provider: 'fireworks-ai' });
   push('turn_context', { model: 'nexus/auto', cwd });
-  push('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Tidy the landing page repo.' }] });
+  push('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: prompt }] });
   for (const [i, [cmd, output]] of commands.entries()) {
     push('response_item', { type: 'function_call', name: 'exec_command', call_id: `call_${i}`, arguments: JSON.stringify({ cmd }) });
     push('event_msg', { type: 'item_completed', item: { id: `call_${i}`, aggregated_output: output, exit_code: 0, duration: { secs: 0, nanos: 4e8 }, cwd } });
@@ -265,7 +270,7 @@ const session = (cwd, commands) => {
   return rows.join('\n') + '\n';
 };
 
-await test('the browser import removes the account name from the session folder and every email address', async () => {
+await test('the browser import removes the account name itself and leaves every email address to the core redactor', async () => {
   const commands = [
     ['whoami', 'ada'],
     ['git log -1 --format=%an%n%ae', 'Ada Lovelace\nada.lovelace@private.example'],
@@ -275,7 +280,7 @@ await test('the browser import removes the account name from the session folder 
   ];
   const homes = { ada: ['', 'Users', 'ada', 'code', 'landing'].join('/'), linus: ['', 'home', 'linus', 'landing'].join('/'), hopper: ['C:', 'Users', 'hopper', 'landing'].join('\\') };
   const read = await readSession('mac.jsonl', bytes(session(homes.ada, commands)));
-  assert.deepEqual(read.identity.toSorted(), ['ada', 'ada.lovelace@private.example', 'grace@navy.example']);
+  assert.deepEqual(read.identity, ['ada']);
   const result = await draft(read, { title: 'Tidy', summary: '', literals: [] });
   assert.equal(result.ok, true);
   const outputs = result.bundle.steps.flatMap(s => s.tools).map(t => t.output);
@@ -283,7 +288,8 @@ await test('the browser import removes the account name from the session folder 
   assert.match(outputs[3], /git@github\.com:example\/landing\.git/);
   assert.match(outputs[4], /1 \[REDACTED\]  staff[^]*\nadapter\.ts$/);
   assert.doesNotMatch(canonicalJson(result.bundle), /private\.example|navy\.example|\bada\b/);
-  assert.equal(result.bundle.redaction.replaced.find(r => r.rule === 'literal').count, 4);
+  const replaced = Object.fromEntries(result.bundle.redaction.replaced.map(r => [r.rule, r.count]));
+  assert.deepEqual([replaced.literal, replaced['email-address']], [2, 2]);
   assert.equal((await validateBundle(result.bundle)).ok, true);
 
   for (const [user, cwd] of [['linus', homes.linus], ['hopper', homes.hopper]]) {
@@ -294,6 +300,14 @@ await test('the browser import removes the account name from the session folder 
     assert.equal(sealed.bundle.steps.flatMap(s => s.tools)[0].output, '[REDACTED]');
     assert.doesNotMatch(canonicalJson(sealed.bundle), new RegExp(user));
   }
+  const contact = await readSession('contact.jsonl', bytes(session(homes.ada, [['git config user.email', 'jane.doetest@example.com']], 'Add a retry helper. My contact is jane.doetest@example.com')));
+  assert.deepEqual(contact.identity, ['ada']);
+  const shared = await draft(contact, { title: defaultTitle(contact), summary: 'Ask jane.doetest@example.com', literals: [] });
+  assert.equal(shared.ok, true);
+  assert.equal(shared.bundle.title, 'Add a retry helper. My contact is [REDACTED]');
+  assert.equal(shared.bundle.steps[shared.promptStep].prompt, 'Add a retry helper. My contact is [REDACTED]');
+  assert.equal(shared.bundle.redaction.replaced.find(r => r.rule === 'email-address').count, 4);
+  assert.doesNotMatch(canonicalJson(shared.bundle), /doetest|example\.com/);
   const sharedFolder = await readSession('shared.jsonl', bytes(session(['', 'Users', 'Shared', 'landing'].join('/'), [['npm test', '14 passed']])));
   assert.deepEqual(sharedFolder.identity, []);
 });
@@ -311,4 +325,62 @@ await test('reel labels keep a minimum gap at phone width whichever step is curr
     assert.ok(shown.every(l => l.left >= 0 && l.right <= width));
     for (const [i, label] of shown.entries()) if (i) assert.ok(label.left - shown[i - 1].right >= REEL_LABEL_GAP, `width ${width}, current S${current + 1}`);
   }
+});
+
+const bar = current => renderToStaticMarkup(createElement(TopBar, { ...(current ? { current } : {}), featured: [], onOpen() {}, onHome() {}, onImport() {}, onCopyAgent() {}, onCopyLink() {}, onSeal() {}, onNexus() {} }));
+const plain = markup => markup.replace(/<[^>]+>/g, '');
+
+await test('every page opens with one line that says what RunGist is and who it serves', () => {
+  const pitch = 'GitHub Gist for coding-agent runs — replayable, redacted, tamper-evident build receipts for PR reviews and client handoffs.';
+  const blank = bar();
+  assert.equal(blank.split('class="pitch"').length, 2);
+  assert.ok(plain(blank).includes(pitch));
+  assert.doesNotMatch(blank, /nx-chip/);
+  const current = { id: undefined, title: 'Sample run', owner: undefined, step: 0, steps: 3, local: true, nexus: undefined };
+  assert.doesNotMatch(bar(current), /nx-chip|Fireworks/);
+  const onNexus = bar({ ...current, nexus: 'Fireworks Nexus · 91.3% cached' });
+  assert.ok(plain(onNexus).includes(pitch));
+  assert.match(onNexus, /<button class="nx-chip"[^>]*>.*Fireworks Nexus · 91\.3% cached<\/button>/);
+});
+
+await test('the Nexus card reports only what the Nexus session logs record, and stays away from other runs', async () => {
+  const codex = await local('codex.jsonl', sampleCodex()), claude = await local('claude.jsonl', sampleClaude());
+  const facts = nexusFacts(codex);
+  assert.deepEqual([facts.sessions.length, facts.of, facts.providers, facts.models, facts.tools], [1, 1, ['fireworks-ai'], ['nexus/auto'], 11]);
+  assert.deepEqual(facts.usage, { calls: 11, freshInputTokens: 29_700, cacheReadTokens: 311_300, outputTokens: 3_410, reasoningTokens: 0 });
+  const card = plain(renderToStaticMarkup(createElement(NexusCard, { bundle: codex })));
+  for (const fact of ['Built on Fireworks Nexus', 'fireworks-ai · nexus/auto', '91.3%of input tokens were cache reads', '311,300 cache read', '29,700 fresh input', 'Nexus sessions1', 'Model calls11', 'Tool calls11', 'Output tokens3,410',
+    'Codex · nexus/auto91.3%11 model calls11 tool calls29.7k fresh input311k cache read3.4k output', 'Local Codex logs do not record which downstream model answered each call']) assert.ok(card.includes(fact), fact);
+  assert.doesNotMatch(card, /\$|saved|routed to|gpt|deepseek|claude/i);
+
+  assert.equal(nexusFacts(claude), undefined);
+  assert.equal(renderToStaticMarkup(createElement(NexusCard, { bundle: claude })), '');
+
+  const mixed = { ...codex, sessions: [claude.sessions[0], codex.sessions[0]], steps: [...claude.steps, ...codex.steps.map(s => ({ ...s, session: 1 }))] };
+  const part = nexusFacts(mixed);
+  assert.deepEqual([part.sessions.map(s => s.index), part.of, part.tools, part.usage], [[1], 2, 11, facts.usage]);
+  assert.ok(plain(renderToStaticMarkup(createElement(NexusCard, { bundle: mixed }))).includes('Nexus sessions1 of 2'));
+  const direct = { ...claude, sessions: [{ ...claude.sessions[0], requestedModel: 'nexus/auto' }] };
+  assert.equal(nexusFacts(direct).sessions.length, 1);
+  const silent = { ...codex, sessions: [{ ...codex.sessions[0], usage: { ...codex.sessions[0].usage, freshInputTokens: 0, cacheReadTokens: 0 } }] };
+  assert.ok(plain(renderToStaticMarkup(createElement(NexusCard, { bundle: silent }))).includes('—of input tokens were cache reads'));
+});
+
+await test('titles are cut between words, never inside one', () => {
+  const title = 'Commit: Fix trace verification, redaction, and worker lifecycle';
+  assert.equal(clipWords(title, 80), title);
+  assert.equal(clipWords(title, 60), 'Commit: Fix trace verification, redaction, and worker…');
+  assert.equal(clipWords(title, 47), 'Commit: Fix trace verification, redaction, and…');
+  assert.equal(clipWords(title, 44), 'Commit: Fix trace verification, redaction…');
+  assert.equal(clipWords('RunGist Web Viewer — Claude Code polish', 22), 'RunGist Web Viewer…');
+  assert.equal(clipWords('supercalifragilistic', 8), 'superca…');
+  for (let max = 9; max < title.length; max++) {
+    const cut = clipWords(title, max);
+    assert.ok(cut.length <= max && cut.endsWith('…') && title.startsWith(cut.slice(0, -1)) && /^[\s,:]/.test(title.slice(cut.length - 1)), `max ${max}: ${cut}`);
+  }
+  const measure = text => text.length * 7;
+  assert.equal(fitWords(title, 500, measure), title);
+  assert.equal(fitWords('RunGist Web Viewer — Claude Code polish', 160, measure), 'RunGist Web Viewer…');
+  assert.equal(fitWords('RunGist Web Viewer — Claude Code polish', 100, measure), 'RunGist Web…');
+  assert.equal(fitWords('supercalifragilistic', 40, measure), 'supercalifragilistic');
 });

@@ -3,7 +3,7 @@ import { renderMarkdown } from '@rungist/core';
 import { deleteTrace, loadMarkdown, manageTokens } from './lib/api.js';
 import type { Featured } from './lib/api.js';
 import type { LocalSession } from './lib/importer.js';
-import { reel, repoOwner } from './lib/model.js';
+import { cachedShare, nexusFacts, reel, repoOwner } from './lib/model.js';
 import type { Player } from './lib/player.js';
 import type { Proof, ProofCheck, Trace } from './lib/proof.js';
 import type { Router } from './lib/router.js';
@@ -40,6 +40,10 @@ function Studio({ trace, check, featured, player, notify, onOpen, onHome, onImpo
   const [token] = useState(() => trace.id ? manageTokens.get(trace.id) : undefined), [shown, setShown] = useState(false), [deleting, setDeleting] = useState(false);
   const drawer = useRef<HTMLElement>(null);
   const strip = useMemo(() => reel(bundle), [bundle]);
+  const nexus = useMemo(() => {
+    const facts = nexusFacts(bundle), cached = facts && cachedShare(facts.usage);
+    return facts ? `Fireworks Nexus${cached ? ` · ${cached} cached` : ''}` : undefined;
+  }, [bundle]);
   useDocumentEvent('keydown', useCallback((e: KeyboardEvent) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof Element && e.target.closest('input,textarea,[role=dialog],[role=slider].divider'))) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); player.pause(); player.nudge(e.key === 'ArrowRight' ? 1 : -1); }
@@ -72,9 +76,9 @@ function Studio({ trace, check, featured, player, notify, onOpen, onHome, onImpo
     </div>
   ) : undefined;
   return <>
-    <TopBar current={{ id: trace.id, title: bundle.title, owner: repoOwner(bundle), step, steps: bundle.steps.length, local }} proof={proof} featured={featured} onOpen={onOpen} onHome={onHome} onImport={onImport} onCopyAgent={copyAgent}
+    <TopBar current={{ id: trace.id, title: bundle.title, owner: repoOwner(bundle), step, steps: bundle.steps.length, local, nexus }} proof={proof} featured={featured} onOpen={onOpen} onHome={onHome} onImport={onImport} onCopyAgent={copyAgent}
       onCopyLink={() => copy(`${location.origin}/t/${trace.id}#s${step + 1}`, 'Link to this step copied')}
-      onSeal={() => { setTab('proof'); proof.recompute(); if (narrow()) drawer.current?.scrollIntoView({ behavior: 'smooth' }); }} />
+      onSeal={() => { setTab('proof'); proof.recompute(); if (narrow()) drawer.current?.scrollIntoView({ behavior: 'smooth' }); }} onNexus={() => setMode('telemetry')} />
     <main className="shell">
       <Rail bundle={bundle} calls={strip.calls} step={step} narrow={narrow()} onStep={i => { player.pause(); player.goto(i); }} onCopy={copy} />
       <Stage bundle={bundle} calls={strip.calls} metric={strip.metric} player={player} now={safe} mode={mode} onMode={setMode} compare={compare} onCompare={setCompare} {...(banner ? { banner } : {})} />
@@ -94,7 +98,7 @@ export function App({ router }: { router: Router }) {
   }, []);
   const go = (path: string) => router.go(path);
   const openImport = () => setImporting(true);
-  const blankBar = <TopBar featured={featured} onOpen={id => go(`/t/${id}`)} onHome={() => go('/')} onImport={openImport} onCopyAgent={() => {}} onCopyLink={() => {}} onSeal={() => {}} />;
+  const blankBar = <TopBar featured={featured} onOpen={id => go(`/t/${id}`)} onHome={() => go('/')} onImport={openImport} onCopyAgent={() => {}} onCopyLink={() => {}} onSeal={() => {}} onNexus={() => {}} />;
   const copyPrompt = (text: string, done: string) => { void copyText(text).then(ok => notify(ok ? done : 'Copy was blocked by the browser')); };
 
   return <>

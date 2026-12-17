@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { canonicalJson, makeTraceId, sha256 } from '@rungist/core';
+import { canonicalJson, makeTraceId, renderMarkdown, sha256 } from '@rungist/core';
 
 const run = promisify(execFile);
 const bin = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
@@ -67,6 +67,13 @@ await test('checkpoint, chronological dry-run merge, Git diffs, redaction, verif
   assert.match(commit.changes.files[0].diff, /-before\n\+after/);
   assert.equal(b.steps[0].prompt, 'Public request'); assert.equal(b.steps[0].promptEdited, true);
   assert.doesNotMatch(bytes, /river signal|publisher@example\.test|custom-private|private (?:original|prompt)|hidden (?:outside|symlink) evidence/);
+  const withheld = b.steps.flatMap(s => s.tools).filter(tool => tool.withheld === 'outside-workspace');
+  assert.equal(withheld.length, 2);
+  for (const tool of withheld) {
+    assert.equal(tool.input, '[command withheld: named a path outside the workspace]');
+    assert.equal(tool.output, undefined);
+  }
+  assert.doesNotMatch(bytes, /private\.txt|link\.txt/);
   assert.deepEqual(b.steps.at(-1).checkpoint.tests, { status: 'pass', summary: '2 checks' });
   assert.equal(b.steps.at(-1).checkpoint.asset, b.assets[0].sha256);
   assert.match((await invoke(repo, 'verify', out)).stdout, /Verified/);
@@ -81,6 +88,47 @@ await test('checkpoint, chronological dry-run merge, Git diffs, redaction, verif
   assert.equal(filled.steps.find(s => s.changes?.source === 'git').checkpoint.capturedBy, 'backfill');
   assert.notDeepEqual(filled.provenance.stepHashes, b.provenance.stepHashes);
   await invoke(repo, 'verify', backfill);
+});
+
+await test('publish redacts participant emails across a dry-run bundle and preserves Git SSH remotes', async t => {
+  const { repo, code, sha } = await setup(t);
+  const email = 'jane.doetest@example.com', remote = 'git@github.com:octocat/demo.git';
+  const evidence = `${email} ${remote}`;
+  await writeFile(join(repo, 'app.txt'), `${evidence}\n`);
+  git(repo, 'commit', '-qam', `Credit ${email}`);
+  const commit = git(repo, 'rev-parse', 'HEAD');
+  const notes = ['', 'Users', 'alice', 'notes'].join('/');
+  const row = (type, payload) => ({ timestamp: '2025-12-01T12:00:00Z', type, payload });
+  const event = payload => row('response_item', payload);
+  const call = (id, cmd) => event({ type: 'function_call', name: 'exec_command', call_id: id, arguments: { cmd } });
+  const output = (id, text) => event({ type: 'function_call_output', call_id: id, output: text });
+  await jsonl(code, [
+    row('session_meta', { cwd: repo, git: { repository_url: 'https://github.com/octocat/demo', branch: 'main', commit_hash: sha } }),
+    event({ type: 'message', role: 'user', content: evidence }),
+    event({ type: 'message', role: 'assistant', content: evidence }),
+    call('contact', `printf '%s' '${evidence}'`), output('contact', evidence),
+    call('outside', `cat ${notes}/'What wins.md' "${notes}/My Plan.md"`), output('outside', 'Outside text from What wins.md and My Plan.md'),
+    call('commit', `git commit -m 'Credit ${email}'`), output('commit', `[main ${commit.slice(0, 8)}] Credit ${email}`),
+  ]);
+  const out = join(repo, 'bundle.json');
+  await invoke(repo, 'publish', code, '--dry-run', '--out', out);
+  const bytes = await readFile(out, 'utf8'), bundle = JSON.parse(bytes);
+  const [prompt, change] = bundle.steps;
+  const expected = `[REDACTED] ${remote}`;
+  assert.equal(prompt.prompt, expected);
+  assert.deepEqual(prompt.messages, [expected]);
+  assert.equal(prompt.tools[0].input, `printf '%s' '${expected}'`);
+  assert.equal(prompt.tools[0].output, expected);
+  assert.equal(prompt.tools[1].input, '[command withheld: named a path outside the workspace]');
+  assert.equal(prompt.tools[1].output, undefined);
+  assert.equal(change.title, 'Commit: Credit [REDACTED]');
+  assert.ok(change.changes.files[0].diff.includes(`+${expected}`));
+  assert.equal(bundle.redaction.replaced.find(r => r.rule === 'email-address').count, 8);
+  for (const published of [bytes, renderMarkdown(bundle)]) {
+    assert.doesNotMatch(published, /jane\.doetest@example\.com|alice|What wins|My Plan|Outside text/);
+    assert.ok(published.includes(remote));
+  }
+  await invoke(repo, 'verify', out);
 });
 
 await test('publish uploads exact bytes, verify checks URL hash, delete uses manage token and trailer preserves HEAD', async t => {
