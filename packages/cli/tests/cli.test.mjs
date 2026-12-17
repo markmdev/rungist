@@ -107,7 +107,7 @@ await test('publish redacts participant emails across a dry-run bundle and prese
     event({ type: 'message', role: 'user', content: evidence }),
     event({ type: 'message', role: 'assistant', content: evidence }),
     call('contact', `printf '%s' '${evidence}'`), output('contact', evidence),
-    call('outside', `cat ${notes}/'What wins.md' "${notes}/My Plan.md"`), output('outside', 'Outside text from What wins.md and My Plan.md'),
+    call('outside', `cat ${notes}/'Private Roadmap.md' "${notes}/My Plan.md"`), output('outside', 'Outside text from Private Roadmap.md and My Plan.md'),
     call('commit', `git commit -m 'Credit ${email}'`), output('commit', `[main ${commit.slice(0, 8)}] Credit ${email}`),
   ]);
   const out = join(repo, 'bundle.json');
@@ -125,7 +125,7 @@ await test('publish redacts participant emails across a dry-run bundle and prese
   assert.ok(change.changes.files[0].diff.includes(`+${expected}`));
   assert.equal(bundle.redaction.replaced.find(r => r.rule === 'email-address').count, 8);
   for (const published of [bytes, renderMarkdown(bundle)]) {
-    assert.doesNotMatch(published, /jane\.doetest@example\.com|alice|What wins|My Plan|Outside text/);
+    assert.doesNotMatch(published, /jane\.doetest@example\.com|alice|Private Roadmap|My Plan|Outside text/);
     assert.ok(published.includes(remote));
   }
   await invoke(repo, 'verify', out);
