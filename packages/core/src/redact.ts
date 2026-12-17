@@ -156,12 +156,12 @@ export function redactBundle(bundle: RunGistBundle, options: RedactOptions, cwds
     step.messages = step.messages.map(r.text);
     step.tools = bundle.steps[i].tools.map(call => r.tool(call, cwds.get(call), outside.has(call)));
     const outsideTool = step.tools.some(t => t.withheld === 'outside-workspace');
-    if (outsideTool) {
+    if (outsideTool && step.changes?.source === 'tool') delete step.changes;
+    if (step.commit) step.title = commitTitle(step.commit);
+    else if (outsideTool) {
       const visible = step.tools.find(t => !t.withheld);
       step.title = visible ? titleFor(visible) : 'Inspect outside path';
-      if (step.changes?.source === 'tool') delete step.changes;
-    } else if (step.commit) step.title = commitTitle(step.commit);
-    else {
+    } else {
       step.title = truncateWords(r.text(step.title), 56);
       if (step.kind === 'milestone' && /^(?:Agent response|Run command|Run verification script|Check running command)$/.test(step.title)) step.title = assistantTitle(step.messages) ?? step.title;
     }

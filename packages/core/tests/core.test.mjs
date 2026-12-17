@@ -292,18 +292,18 @@ await test('shared redaction removes emails from a JSONL session and keeps Git S
 
 await test('outside calls lose the entire input, output and derived title, including quoted and spaced names', async () => {
   const notes = ['', 'Users', 'alice', 'notes'].join('/');
-  const input = `cat ${notes}/'What wins.md' "${notes}/My Plan.md"`;
+  const input = `cat ${notes}/'Private Roadmap.md' "${notes}/My Plan.md"`;
   const parsed = await parseCodex(lines([
     { timestamp: at(0), type: 'session_meta', payload: { cwd: root } },
     { timestamp: at(1), type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: 'outside', arguments: { cmd: input } } },
-    { timestamp: at(2), type: 'response_item', payload: { type: 'function_call_output', call_id: 'outside', output: 'What wins.md and My Plan.md' } },
-    { timestamp: at(3), type: 'response_item', payload: { type: 'message', role: 'assistant', content: `Read "${notes}/How we build an entry.md" and ${notes}/'What wins.md'.` } },
+    { timestamp: at(2), type: 'response_item', payload: { type: 'function_call_output', call_id: 'outside', output: 'Private Roadmap.md and My Plan.md' } },
+    { timestamp: at(3), type: 'response_item', payload: { type: 'message', role: 'assistant', content: `Read "${notes}/Design Notes.md" and ${notes}/'Private Roadmap.md'.` } },
     { timestamp: at(4), type: 'response_item', payload: { type: 'message', role: 'user', content: `Check ${notes}/My\\ Plan.md, ${notes}/Unquoted Plan.md, and \`../Another Note.md\`.` } },
   ]));
   const b = await bundle();
   b.sessions = [parsed.session];
   b.steps = parsed.steps;
-  b.steps[0].title = 'Read What wins.md and My Plan.md';
+  b.steps[0].title = 'Read Private Roadmap.md and My Plan.md';
   const clean = redactBundle(b, { repoRoot: root }, parsed.toolCwds);
   assert.equal(clean.steps[0].title, 'Inspect outside path');
   assert.equal(clean.steps[0].tools[0].input, withheldInput);
@@ -312,8 +312,12 @@ await test('outside calls lose the entire input, output and derived title, inclu
   const md = renderMarkdown(clean);
   assert.match(md, /OUTPUT WITHHELD: tool named a path outside the workspace/);
   for (const published of [canonicalJson(clean), md]) {
-    assert.doesNotMatch(published, /alice|What wins|How we build|My Plan|Another Note|wins\.md|entry\.md|Plan\.md|Note\.md/);
+    assert.doesNotMatch(published, /alice|Private Roadmap|Design Notes|My Plan|Another Note|Roadmap\.md|Notes\.md|Plan\.md|Note\.md/);
   }
+  b.steps[0].commit = { sha: 'a'.repeat(40), message: 'Fix redaction and titles', committedAt: at(5) };
+  const withCommit = redactBundle(b, { repoRoot: root }, parsed.toolCwds);
+  assert.equal(withCommit.steps[0].title, 'Commit: Fix redaction and titles');
+  assert.equal(withCommit.steps[0].tools[0].input, withheldInput);
 });
 
 await test('Codex and Claude give scripts and polling readable titles, with clean assistant fallbacks', async () => {
