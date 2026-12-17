@@ -18,6 +18,7 @@ export function renderMarkdown(bundle: RunGistBundle): string {
     const primary = s.tools.find(t => t.category === 'shell' && t.name !== 'write_stdin' && !t.withheld);
     if (files.length) details.push(`Files: ${files.slice(0, 3).map(path => excerpt(path, 80)).join(', ')}${files.length > 3 ? ' …' : ''}`);
     else if (primary) details.push(`Command: ${excerpt(primary.input.split(/\r?\n/, 1)[0], 120)}`);
+    if (s.tools.some(t => t.withheld === 'outside-workspace')) details.push('[OUTPUT WITHHELD: tool named a path outside the workspace]');
     lines.push(`| <a id="step-${s.index + 1}"></a>${s.index + 1} | ${s.kind} | ${cell(s.title)} | ${details.map(cell).join('; ') || '—'} | ${s.commit ? '`' + s.commit.sha + '`' : '—'} |`);
   }
   const recovered: string[] = [];

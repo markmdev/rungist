@@ -2,6 +2,25 @@
 
 RunGist turns Codex (including Fireworks Nexus Auto) and Claude Code sessions into verifiable, Git-anchored timelines. It ships a shared bundle format, a CLI, a Worker API, and a web viewer that replays a run step by step and re-checks its SHA-256 chain in the browser.
 
+**Live:** [rungist.markmorgan-dev.workers.dev](https://rungist.markmorgan-dev.workers.dev)
+
+Install the CLI with Git and Node.js 22+:
+
+```sh
+curl -fsSL https://rungist.markmorgan-dev.workers.dev/install.sh | sh
+```
+
+## Who it’s for
+
+- **Engineering teams reviewing agent-authored PRs:** Inspect the prompts, tool waterfall, and Git-anchored diffs before merging. Copy the playbook to rerun the checks or repeat the work.
+- **Contractors and agencies handing off work:** Give clients a tamper-evident build receipt instead of a raw transcript. RunGist scrubs known `.env` values and personal email addresses and withholds calls that name outside-workspace paths. Review the bundle before sharing it.
+
+## How Fireworks Nexus is used
+
+RunGist’s core engine, CLI, Worker API, and non-UI review fixes were built in coding sessions run through `nexus codex` with `provider: fireworks-ai` and `model: nexus/auto`. RunGist surfaces telemetry from those session logs: the sessions and their recorded tool calls, plus fresh-input, cache-read, and output token counts. In the [published self-build trace](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-03c10d31d48edf53), cache reads account for about 96% of input tokens overall and between 96% and 97% in the initial core build. The share is cache reads divided by fresh input plus cache reads, not a cache-hit guarantee.
+
+`nexus/auto` is the requested model. The local logs do not identify the routed model by name for each call, so RunGist does not invent those names.
+
 ## Local setup
 
 Use Node.js 22+ and Git:

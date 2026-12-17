@@ -1,4 +1,4 @@
-import { commitTitle } from './parsers/shared.js';
+import { assistantTitle, commitTitle, titleFor, truncateWords } from './parsers/shared.js';
 import { MAX_DIFF_BYTES, MAX_TOOL_IO_BYTES, byteLength, truncateBytes } from './limits.js';
 import type { RedactionReport, RunGistBundle, ToolCall } from './schema.js';
 
@@ -19,16 +19,29 @@ export function scanTextForSecrets(rawText: string): { ok: boolean; rule?: strin
   return rule ? { ok: false, rule } : { ok: true };
 }
 
+const emailPattern = /\b[A-Za-z0-9_][A-Za-z0-9._%+'-]*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}(?![\w-]|\.[\w-])/g;
+const publicNoReply = /[@.]noreply\.github\.com$/i;
+const gitHost = /^git@(?:github\.com|gitlab\.com|bitbucket\.org)$/i;
 const boundary = String.raw`(?:^|[\s"'\x60=(:,;|<>\[+&])`;
-const pathTail = String.raw`(?:\\ |[^\s"'\x60<>()\[\],;|&])*`;
+const barePart = String.raw`(?:\\ |[^\s"'\x60<>()\[\],;|&])`;
+const quotedPart = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|\x60[^\x60\r\n]*\x60)`;
+const pathTail = String.raw`(?:${barePart}|${quotedPart})*`;
 const roots = String.raw`/(?:Users|home|tmp|private|var|etc|opt|usr|Volumes|mnt|root|System|Library|Applications|proc|sys|dev)/`;
 const windowsRoot = String.raw`(?:[A-Za-z]:[\\/]|\\\\[\w.-]+[\\/][\w.$-]+)`;
-const home = String.raw`(?:~(?:[\w.-]+(?=[\\/]))?|\$(?:\{(?:HOME|TMPDIR|XDG_CONFIG_HOME)\}|(?:HOME|TMPDIR|XDG_CONFIG_HOME)(?!\w)))(?:[\\/]${pathTail}|(?=$|[\s"'\x60<>()\[\],;|&]))`;
+const homeBase = String.raw`(?:~(?:[\w.-]+(?=[\\/]))?|\$(?:\{(?:HOME|TMPDIR|XDG_CONFIG_HOME)\}|(?:HOME|TMPDIR|XDG_CONFIG_HOME)(?!\w)))`;
 const fileScheme = '[Ff][Ii][Ll][Ee]://';
 const remoteUrl = String.raw`\b(?!${fileScheme})[A-Za-z][\w+.-]*://[^\s"'\x60<>]+`;
-const pathPattern = new RegExp(String.raw`${remoteUrl}|${boundary}((?:${roots}|${windowsRoot}|${fileScheme})${pathTail}|${home})`, 'gm');
-const parentPattern = new RegExp(String.raw`${boundary}(\.\.(?:[\\/]${pathTail}|(?=$|[\s"'\x60<>()\[\],;|&])))`, 'gm');
-const homeRelative = new RegExp(`^${home}$`);
+const pathStart = String.raw`(?:${roots}|${windowsRoot}|${fileScheme}|${homeBase}[\\/]|\.\.[\\/])`;
+const quotedPath = ['"', "'", '\x60'].map(q => String.raw`${q}(?:${pathStart}[^${q}\r\n]*|${homeBase}|\.\.)${q}${pathTail}`).join('|');
+const pathSource = String.raw`${remoteUrl}|${boundary}(${quotedPath}|${pathStart}${pathTail}|(?:${homeBase}|\.\.)(?=$|[\s"'\x60<>()\[\],;|&]))`;
+const pathPattern = new RegExp(pathSource, 'gm');
+const prosePathPattern = new RegExp(String.raw`${pathSource}((?: [\p{L}\p{N}_-]+)* [\p{L}\p{N}_-]+\.[\w.-]+)?`, 'gmu');
+const homeRelative = new RegExp(`^${homeBase}(?:[\\\\/]|$)`);
+const parentRelative = /^\.\.(?:[\\/]|$)/;
+const wholeQuoted = /^("|'|`)([^\r\n]*)\1$/;
+const quotePattern = new RegExp(quotedPart, 'g');
+const pathValue = (token: string): string => fromFileUri(token.replace(quotePattern, part => part.slice(1, -1)).replaceAll('\\ ', ' '));
+const withheldInput = '[command withheld: named a path outside the workspace]';
 const absolute = /^(?:[A-Za-z]:[\\/]|\\\\|\/|~|\$)/;
 function fromFileUri(path: string): string {
   if (!/^file:\/\//i.test(path)) return path;
@@ -61,10 +74,9 @@ export function isOutsideWorkspace(repoRoot: string, input: string, output: stri
   for (const text of [input, output]) {
     for (const [, token] of text.matchAll(pathPattern)) {
       if (!token) continue;
-      const path = fromFileUri(token);
-      if (!workspacePath(repoRoot, path) && !systemPath(path)) return true;
+      const path = pathValue(token);
+      if (parentRelative.test(path) ? outsideParent(repoRoot, path, itemCwd) : !workspacePath(repoRoot, path) && !systemPath(path)) return true;
     }
-    for (const [, relative] of text.matchAll(parentPattern)) if (outsideParent(repoRoot, relative, itemCwd)) return true;
   }
   return false;
 }
@@ -77,36 +89,42 @@ export function createRedactor(options: RedactOptions, report: RedactionReport) 
     return s.length <= 8 && /^[A-Za-z0-9_-]+$/.test(s) ? `\\b${escaped}\\b` : escaped;
   }).join('|'), 'g') : undefined;
   const record = (rule: string, replacement: string) => { counts.set(rule, (counts.get(rule) ?? 0) + 1); return replacement; };
-  function scrub(value: string, cwd?: string): string {
+  const literalSet = new Set(literals);
+  function scrub(value: string, cwd?: string, prose = false): string {
+    const root = options.repoRoot;
+    value = value.replace(prose ? prosePathPattern : pathPattern, (match: string, token?: string, tail?: string) => {
+      if (!token) return match;
+      const path = pathValue(token);
+      if (parentRelative.test(path) ? !root || !outsideParent(root, path, cwd) : (!root && !homeRelative.test(path)) || systemPath(path)) return match;
+      const suffixText = prose ? tail ?? '' : '';
+      const prefix = match.slice(0, match.length - token.length - suffixText.length), quote = wholeQuoted.exec(token)?.[1] ?? '';
+      if (root && workspacePath(root, path) && !parentRelative.test(path)) {
+        const original = path.replaceAll('\\', '/');
+        const base = root.replaceAll('\\', '/').replace(/\/$/, '');
+        const suffix = /^[A-Za-z]:/.test(original) ? original.toLowerCase().startsWith(base.toLowerCase() + '/') : original.startsWith(base + '/');
+        return prefix + quote + record('workspace-path', suffix && !original.split('/').includes('..') ? './' + original.slice(base.length + 1) : '.') + quote + suffixText;
+      }
+      return prefix + quote + record('outside-path', '[OUTSIDE_WORKSPACE]') + quote + (/["'`]/.test(token) ? suffixText : '');
+    });
     value = value.replace(secretPattern, (...args: unknown[]) => {
       const groups = args.at(-1) as Record<string, string | undefined>;
       return record(Object.keys(groups).find(k => groups[k] !== undefined)!.replaceAll('_', '-'), '[REDACTED]');
     });
-    const root = options.repoRoot;
-    value = value.replace(pathPattern, (match: string, token?: string) => {
-      if (!token || (!root && !homeRelative.test(token))) return match;
-      const path = fromFileUri(token);
-      if (systemPath(path)) return match;
-      const prefix = match.slice(0, match.length - token.length);
-      if (root && workspacePath(root, path)) {
-        const original = path.replaceAll('\\', '/');
-        const base = root.replaceAll('\\', '/').replace(/\/$/, '');
-        const suffix = /^[A-Za-z]:/.test(original) ? original.toLowerCase().startsWith(base.toLowerCase() + '/') : original.startsWith(base + '/');
-        return prefix + record('workspace-path', suffix && !original.split('/').includes('..') ? './' + original.slice(base.length + 1) : '.');
-      }
-      return prefix + record('outside-path', '[OUTSIDE_WORKSPACE]');
+    // WHY: Browser drafts preselect identities as literals and leave GitHub's public noreply addresses intact.
+    value = value.replace(emailPattern, (email: string, offset: number, text: string) => {
+      const before = text.slice(Math.max(0, offset - 6), offset), end = offset + email.length;
+      if (publicNoReply.test(email) || (gitHost.test(email) && (/^:[\w.~%/-]+\/[\w.~%/-]+/.test(text.slice(end)) || (before === 'ssh://' && /^(?:[/:])/.test(text[end] ?? ''))))) return email;
+      return record(literalSet.has(email) ? 'literal' : 'email-address', '[REDACTED]');
     });
-    if (root) value = value.replace(parentPattern, (match: string, relative: string) => outsideParent(root, relative, cwd)
-      ? match.slice(0, -relative.length) + record('outside-path', '[OUTSIDE_WORKSPACE]') : match);
     value = value.replace(homePattern, (match: string, path?: string) => path ? record('home-path', '~/') : match);
     return literalPattern ? value.replace(literalPattern, () => record('literal', '[REDACTED]')) : value;
   }
   function tool(call: ToolCall, cwd?: string, forceOutside = false): ToolCall {
     const result = { ...call };
-    if (forceOutside || (options.repoRoot && isOutsideWorkspace(options.repoRoot, call.input, call.output ?? '', cwd))) {
+    if (forceOutside || call.withheld === 'outside-workspace' || (options.repoRoot && isOutsideWorkspace(options.repoRoot, call.input, call.output ?? '', cwd))) {
       if (result.output !== undefined) report.withheldOutputs++;
       delete result.output;
-      result.withheld = 'outside-workspace';
+      return { ...result, name: scrub(result.name), input: withheldInput, withheld: 'outside-workspace' };
     }
     const name = scrub(result.name);
     result.name = name;
@@ -118,7 +136,7 @@ export function createRedactor(options: RedactOptions, report: RedactionReport) 
     }
     return result;
   }
-  return { text: (value: string) => scrub(value), tool, finish() { report.replaced = [...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([rule, count]) => ({ rule, count })); } };
+  return { text: (value: string) => scrub(value, undefined, true), tool, finish() { report.replaced = [...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([rule, count]) => ({ rule, count })); } };
 }
 export function redactBundle(bundle: RunGistBundle, options: RedactOptions, cwds: WeakMap<ToolCall, string> = new WeakMap(), outside: WeakSet<ToolCall> = new WeakSet()): RunGistBundle {
   const clean = structuredClone(bundle);
@@ -133,13 +151,20 @@ export function redactBundle(bundle: RunGistBundle, options: RedactOptions, cwds
     if (session.repo) { session.repo.url = r.text(session.repo.url); session.repo.branch = r.text(session.repo.branch); }
   }
   for (const [i, step] of clean.steps.entries()) {
-    if (step.commit) {
-      step.commit.message = r.text(step.commit.message);
-      step.title = commitTitle(step.commit);
-    } else step.title = r.text(step.title);
+    if (step.commit) step.commit.message = r.text(step.commit.message);
     if (step.prompt !== undefined) step.prompt = r.text(step.prompt);
     step.messages = step.messages.map(r.text);
     step.tools = bundle.steps[i].tools.map(call => r.tool(call, cwds.get(call), outside.has(call)));
+    const outsideTool = step.tools.some(t => t.withheld === 'outside-workspace');
+    if (outsideTool) {
+      const visible = step.tools.find(t => !t.withheld);
+      step.title = visible ? titleFor(visible) : 'Inspect outside path';
+      if (step.changes?.source === 'tool') delete step.changes;
+    } else if (step.commit) step.title = commitTitle(step.commit);
+    else {
+      step.title = truncateWords(r.text(step.title), 56);
+      if (step.kind === 'milestone' && /^(?:Agent response|Run command|Run verification script|Check running command)$/.test(step.title)) step.title = assistantTitle(step.messages) ?? step.title;
+    }
     if (step.changes) for (const f of step.changes.files) {
       f.path = r.text(f.path);
       if (f.diff !== undefined) {
