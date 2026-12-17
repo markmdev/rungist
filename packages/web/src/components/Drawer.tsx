@@ -78,7 +78,7 @@ function Agents({ bundle, id, edited, onCopy }: { bundle: RunGistBundle; id: str
 }
 
 const ruleNames: Record<string, string> = {
-  'workspace-path': 'Workspace paths → ./', 'outside-path': 'Outside paths → [OUTSIDE_WORKSPACE]', 'home-path': 'Home paths → ~/', literal: 'Publisher’s own values',
+  'workspace-path': 'Workspace paths → ./', 'outside-path': 'Outside paths → [OUTSIDE_WORKSPACE]', 'home-path': 'Home paths → ~/', literal: 'Publisher’s own values', 'email-address': 'Email addresses',
   'api-token': 'API tokens', bearer: 'Bearer tokens', 'aws-key': 'AWS keys', 'google-key': 'Google keys', jwt: 'JWTs', 'private-key': 'Private keys', 'secret-assignment': 'KEY=value secrets',
   reasoning: 'Reasoning blobs', world_state: 'World state', 'unlisted-record': 'Record types not on the allow-list', 'developer-message': 'Developer messages', 'creator_*': 'Creator account fields',
   base_instructions: 'Base instructions', rate_limits: 'Rate-limit and credit fields', response_id: 'Raw response ids', sidechain: 'Subagent side chains', 'duplicate-tool-call': 'Duplicate tool calls',
@@ -153,7 +153,7 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
         <div className="links">
           {bundle.steps.map((_, k) => {
             const link = chain && k < revealed ? chain.links[k] : undefined, hash = link?.actual ?? bundle.provenance.stepHashes[k] ?? '';
-            return <div key={k} className={`link ${link ? link.ok ? 'ok' : 'bad' : ''}`}><b>{sLabel(k)}</b><em>{link ? link.ok ? 'OK' : 'FAIL' : '··'}</em><span title={hash}>{midHash(hash)}</span></div>;
+            return <div key={k} className={`link ${link ? link.ok ? 'ok' : 'bad' : ''}`}><b>{sLabel(k)}</b><em>{link ? link.ok ? 'OK' : 'FAIL' : '··'}</em><span title={hash}>{midHash(hash, 10)}</span></div>;
           })}
         </div>
         {proof.images === 'checking' && <div className="link imgs"><b>IMG</b><em>··</em><span>Verifying {plural(bundle.assets.length, 'image')}…</span></div>}

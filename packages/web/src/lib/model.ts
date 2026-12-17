@@ -1,6 +1,6 @@
 import { commitFromOutput, isSafeRepoUrl, isTest } from '@rungist/core';
-import type { FileChange, RunGistBundle, RunStep, ToolCall, Usage } from '@rungist/core';
-import { sLabel } from './format.js';
+import type { FileChange, RunGistBundle, RunStep, SourceSession, ToolCall, Usage } from '@rungist/core';
+import { sLabel, share } from './format.js';
 
 export const failed = (call: ToolCall): boolean => call.exitCode !== undefined && call.exitCode !== 0;
 export const units = (step: RunStep): number => Math.max(1, step.tools.length);
@@ -28,6 +28,20 @@ export function sumUsage(usages: readonly Usage[]): Usage {
   return total;
 }
 export const inputTokens = (u: Usage): number => u.freshInputTokens + u.cacheReadTokens;
+export const cachedShare = (u: Usage): string | undefined => inputTokens(u) > 0 ? share(u.cacheReadTokens, inputTokens(u)) : undefined;
+
+export interface NexusSession { index: number; session: SourceSession; tools: number }
+export interface NexusFacts { sessions: NexusSession[]; of: number; providers: string[]; models: string[]; tools: number; usage: Usage }
+export function nexusFacts(bundle: RunGistBundle): NexusFacts | undefined {
+  const sessions = bundle.sessions.flatMap((session, index) => session.provider === 'fireworks-ai' || session.requestedModel.startsWith('nexus/')
+    ? [{ index, session, tools: bundle.steps.reduce((n, step) => n + (step.session === index ? step.tools.length : 0), 0) }] : []);
+  if (!sessions.length) return;
+  return {
+    sessions, of: bundle.sessions.length,
+    providers: [...new Set(sessions.map(s => s.session.provider))], models: [...new Set(sessions.map(s => s.session.requestedModel))],
+    tools: sessions.reduce((n, s) => n + s.tools, 0), usage: sumUsage(sessions.map(s => s.session.usage)),
+  };
+}
 
 export interface ReelCall { step: number; call: ToolCall; height: number; flag?: 'commit' | 'test' }
 export function reel(bundle: RunGistBundle): { calls: ReelCall[]; metric: 'time' | 'output' | 'none' } {

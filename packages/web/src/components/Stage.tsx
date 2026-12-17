@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { RunGistBundle, RunStep } from '@rungist/core';
-import { dur, num, plural, sLabel, share, short } from '../lib/format.js';
+import { clipWords, dur, num, plural, sLabel, share, short } from '../lib/format.js';
 import { agentName, assetUrl, commandOf, failed, inputTokens, priorShot, promptOwner, recovered, runMs, safeRepoUrl, sourceLabel, stepMs, sumUsage } from '../lib/model.js';
 import type { ReelCall } from '../lib/model.js';
 import type { Player, Snapshot } from '../lib/player.js';
@@ -8,6 +8,7 @@ import { scrollIntoBox } from '../lib/scroll.js';
 import { Diff, Inline, Prose } from './Code.js';
 import { Compare } from './Compare.js';
 import { Split } from './icons.js';
+import { NexusCard } from './Nexus.js';
 import { Transport } from './Reel.js';
 
 export type Mode = 'evolution' | 'waterfall' | 'telemetry';
@@ -38,7 +39,7 @@ function Chips({ bundle, step }: { bundle: RunGistBundle; step: RunStep }) {
   const sha = step.commit?.sha.slice(0, 7);
   return <>
     {sha && (repo ? <a className="chip" href={`${repo.replace(/\.git$/, '')}/commit/${step.commit!.sha}`} target="_blank" rel="noopener noreferrer">commit {sha}</a> : <span className="chip">commit {sha}</span>)}
-    {tests && <span className={`chip ${tests.status}`} title={tests.summary}>{tests.summary.trim() ? tests.summary.slice(0, 48) : `tests ${tests.status}`}</span>}
+    {tests && <span className={`chip ${tests.status}`} title={tests.summary}>{tests.summary.trim() ? clipWords(tests.summary.trim(), 48) : `tests ${tests.status}`}</span>}
   </>;
 }
 
@@ -81,7 +82,7 @@ function Evolution({ bundle, index, compare, onCompare }: { bundle: RunGistBundl
   const said = step.messages.find(m => m.trim()) ?? step.checkpoint?.caption ?? step.commit?.message ?? step.prompt;
   return <>
     <div className="codeview solo"><div className="story">
-      {said && <p><Prose text={said.length > 700 ? `${said.slice(0, 700)}…` : said} /></p>}
+      {said && <p><Prose text={clipWords(said, 700)} /></p>}
       <ol>{step.tools.slice(0, 12).map((call, k) => <li key={k} className={failed(call) ? 'err' : ''}><i>{k + 1}</i><span>{commandOf(call)}</span></li>)}</ol>
     </div></div>
     <div className="cap"><span className="txt">No screenshot and no recorded diff at this step. {step.tools.length ? 'Showing its tool calls.' : 'Showing what the log holds.'}</span><Chips bundle={bundle} step={step} /></div>
@@ -123,6 +124,7 @@ function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; index: nu
   const max = Math.max(1, ...bundle.steps.map(s => inputTokens(s.usage) + s.usage.outputTokens)), h = (n: number) => `${n / max * 100}%`;
   return (
     <div className="tele">
+      <NexusCard bundle={bundle} />
       <div className="tiles">
         <div className="tile"><small>Fresh input</small><b>{short(run.freshInputTokens)}</b><span>{sLabel(index)} · {short(here.freshInputTokens)}</span></div>
         <div className="tile"><small>Cache read</small><b>{short(run.cacheReadTokens)}</b><span>{share(run.cacheReadTokens, inputTokens(run))} cached</span></div>
@@ -164,7 +166,7 @@ export function Stage({ bundle, calls, metric, player, now, mode, onMode, compar
       <Prompt bundle={bundle} step={now.step} />
       <div className="view">
         <div className="view-h">
-          <h2 title={step.title}><em>{sLabel(now.step)}</em>{step.title}</h2>
+          <h2 title={step.title}><em>{sLabel(now.step)}</em>{clipWords(step.title, 88)}</h2>
           <div className="seg" role="tablist" aria-label="View">{modes.map(([id, label]) => <button key={id} role="tab" aria-selected={mode === id} onClick={() => onMode(id)}>{label}</button>)}</div>
         </div>
         <div className="canvas">

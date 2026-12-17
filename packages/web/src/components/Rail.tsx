@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 import type { RunGistBundle } from '@rungist/core';
-import { plural, sLabel } from '../lib/format.js';
+import { clipWords, plural, sLabel } from '../lib/format.js';
 import { agentName, assetUrl, failed } from '../lib/model.js';
 import type { ReelCall } from '../lib/model.js';
 import { scrollIntoBox } from '../lib/scroll.js';
@@ -28,7 +28,7 @@ export function Rail({ bundle, calls, step, narrow, onStep, onCopy }: Props) {
                   <span className="sn">{sLabel(i)}</span>
                 </div>
                 <div>
-                  <h4>{s.title}</h4>
+                  <h4 title={s.title}>{clipWords(s.title, narrow ? 48 : 64)}</h4>
                   <div className="meta"><span>{plural(s.tools.length, 'tool')}</span>{tests && <><i className={`dot ${tests}`} /><span>{tests}</span></>}<span className="badge" title={`Requested model for session ${s.session + 1}`}>{session.requestedModel}</span></div>
                 </div>
               </button>

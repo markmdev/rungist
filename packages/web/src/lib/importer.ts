@@ -1,5 +1,6 @@
 import { computeStepHashes, isOutsideWorkspace, isSafeRepoUrl, newReport, parseSessionText, redactBundle, sessionCwds, sha256, validateBundle } from '@rungist/core';
 import type { ParsedSession, RunGistBundle, RunStep, ToolCall } from '@rungist/core';
+import { clipWords } from './format.js';
 
 export interface LocalSession { name: string; bytes: number; parsed: ParsedSession; workspace: string | undefined; identity: string[] }
 export interface Edits { title: string; summary: string; literals: string[]; prompt?: string }
@@ -7,12 +8,6 @@ export type Draft = { ok: true; bundle: RunGistBundle; promptStep: number } | { 
 
 const homeFolder = /^(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]Users[\\/])([^\\/]+)/i;
 const sharedFolders = new Set(['shared', 'public']);
-const emailAddress = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const publicAddress = /^git@|[@.]noreply\.github\.com$/i;
-function eachString(value: unknown, visit: (text: string) => void): void {
-  if (typeof value === 'string') visit(value);
-  else if (value && typeof value === 'object') for (const inner of Object.values(value)) eachString(inner, visit);
-}
 function identityValues(parsed: ParsedSession, cwds: readonly string[]): string[] {
   const found = new Set<string>();
   const folders = [...cwds, ...parsed.steps.flatMap(step => step.tools.map(tool => parsed.toolCwds.get(tool) ?? ''))];
@@ -20,7 +15,6 @@ function identityValues(parsed: ParsedSession, cwds: readonly string[]): string[
     const user = homeFolder.exec(folder)?.[1];
     if (user && !sharedFolders.has(user.toLowerCase())) found.add(user);
   }
-  eachString([parsed.session, parsed.steps], text => { for (const [email] of text.matchAll(emailAddress)) if (!publicAddress.test(email)) found.add(email); });
   return [...found];
 }
 export async function readSession(name: string, bytes: Uint8Array): Promise<LocalSession> {
@@ -34,7 +28,7 @@ export async function readSession(name: string, bytes: Uint8Array): Promise<Loca
 export function defaultTitle(local: LocalSession): string {
   const prompt = local.parsed.steps.find(s => s.prompt !== undefined)?.prompt?.split('\n').find(line => line.trim())?.trim();
   const title = (prompt ?? local.name.replace(/\.jsonl?$/i, '')).replace(/\s+/g, ' ');
-  return title.length <= 72 ? title : `${title.slice(0, 71).replace(/\s+\S*$/, '')}…`;
+  return clipWords(title, 72);
 }
 export async function draft(local: LocalSession, edits: Edits): Promise<Draft> {
   const { parsed, workspace, identity } = local;
