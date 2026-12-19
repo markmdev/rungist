@@ -2,6 +2,8 @@ export * from './schema.js';
 export * from './limits.js';
 export * from './provenance.js';
 export * from './redact.js';
+export { auditAndScrubText, describeLeaks, scanTraceForLeaks } from './privacy-audit.js';
+export type { LeakCategory, LeakFinding, PrivacyOptions } from './privacy-audit.js';
 export * from './validate.js';
 export * from './markdown.js';
 export * from './github.js';

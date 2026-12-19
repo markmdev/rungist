@@ -1,6 +1,5 @@
-import { newReport } from './parsers/shared.js';
-import { createRedactor, scanTextForSecrets } from './redact.js';
-import type { RedactOptions } from './redact.js';
+import { scanTextForSecrets, scrubSecrets } from './secrets.js';
+import type { RedactOptions } from './secrets.js';
 
 export interface PrivacyOptions extends RedactOptions {
   allowSyntheticEmails?: boolean;
@@ -171,10 +170,9 @@ export function auditAndScrubText(text: string, options: PrivacyOptions = {}, co
   };
   text = scrubPrivacyExtras(text, options, hide, code);
   if (!scanTextForSecrets(text).ok) {
-    const report = newReport(), base = createRedactor({}, report);
-    text = base.text(text);
-    base.finish();
-    for (const rule of report.replaced) for (let n = 0; n < rule.count; n++) hide('credential', '[REDACTED:credential]');
+    const scrubbed = scrubSecrets(text);
+    text = scrubbed.text;
+    for (let n = 0; n < scrubbed.count; n++) hide('credential', '[REDACTED:credential]');
   }
   return { text, findings };
 }
