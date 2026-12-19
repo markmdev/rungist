@@ -1,85 +1,26 @@
-import { canonicalJson, detectImageMeta, makeTraceId, MAX_ASSET_BYTES, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, renderMarkdown, scanTextForSecrets, sha256, validateBundle } from '@rungist/core';
+import { canonicalJson, detectMediaMeta, isVideo, makeTraceId, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, MAX_VIDEO_BYTES, maxAssetBytes, measuredUsage, renderMarkdown, scanTraceForLeaks, sha256, traceFacts, validateBundle } from '@rungist/core';
 import type { Asset, RunGistBundle } from '@rungist/core';
+import { attachStatement, BOARD_SLUG, boardApi, boardCard, boardMeta, factColumns, publishTarget, TRACE_COLUMNS } from './boards.js';
+import { admin, allowed, byteRange, checkLength, decodeJson, equalHashes, fail, json, readBytes, RequestError, SAFE_HEADERS } from './http.js';
 import { INSTALL_SCRIPT } from './install.js';
 import type { Env, ObjectMetadata } from './platform.js';
+import { renderBoardOgSvg, renderIconSvg, renderTraceBadgeSvg, renderTraceOgSvg, traceCardFromRow } from './share-card.js';
+import type { TraceCardRow } from './share-card.js';
 export type { Env } from './platform.js';
 
 const HASH = '[a-f0-9]{64}';
 const ID = '[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{16}';
-const TRACE_LIMIT = 10;
-const ASSET_LIMIT = 60;
-const BUCKET_MS = 60_000;
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://api.github.com; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
-const SAFE_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self' https://api.github.com; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
 const readHeaders = (type: string) => ({ ...SAFE_HEADERS, 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'X-Robots-Tag': 'noindex' });
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MEDIA_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; sandbox" };
 const createOnly = () => new Headers({ 'If-None-Match': '*' });
+// WHY: an SVG opened directly is a document, so it gets its own locked-down policy; the short cache lets a deleted run's card expire.
+const svg = (method: string, body: string): Response => new Response(method === 'HEAD' ? null : body, { headers: { ...readHeaders('image/svg+xml; charset=utf-8'), 'Cache-Control': 'public, max-age=300', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
 const purging = (key: string) => `purging/${key}`;
 
 interface TraceRow { id: string; title: string; summary: string; primary_asset: string | null; listed: number }
-class RequestError extends Error {
-  constructor(readonly status: number, readonly code: string) { super(code); }
-}
-function json(value: unknown, status = 200, extra?: Record<string, string>): Response {
-  return Response.json(value, { status, headers: { ...SAFE_HEADERS, ...extra } });
-}
-const fail = (status: number, error: string) => json({ error }, status);
-
-function checkLength(request: Request, limit: number): void {
-  const declared = request.headers.get('Content-Length');
-  if (declared === null) return;
-  if (!/^\d+$/.test(declared)) throw new RequestError(400, 'INVALID_CONTENT_LENGTH');
-  if (Number(declared) > limit) throw new RequestError(413, 'TOO_LARGE');
-}
-async function readBytes(request: Request, limit: number): Promise<Uint8Array<ArrayBuffer>> {
-  const stream = request.body;
-  if (!stream) return new Uint8Array(0);
-  const reader = stream.getReader(), chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > limit) { await reader.cancel(); throw new RequestError(413, 'TOO_LARGE'); }
-      chunks.push(value);
-    }
-  } finally { reader.releaseLock(); }
-  const body = new Uint8Array(size);
-  let cursor = 0;
-  for (const chunk of chunks) { body.set(chunk, cursor); cursor += chunk.length; }
-  return body;
-}
-function decodeJson(bytes: Uint8Array): unknown {
-  let raw: string;
-  try { raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
-  catch (error) { if (error instanceof TypeError) throw new RequestError(400, 'INVALID_UTF8'); throw error; }
-  if (!scanTextForSecrets(raw).ok) throw new RequestError(422, 'SECRET_DETECTED');
-  let value: unknown;
-  try { value = JSON.parse(raw); }
-  catch (error) { if (error instanceof SyntaxError) throw new RequestError(400, 'INVALID_JSON'); throw error; }
-  if (raw.includes('\\')) {
-    const remaining = [value];
-    while (remaining.length) {
-      const item = remaining.pop();
-      if (typeof item === 'string' && !scanTextForSecrets(item).ok) throw new RequestError(422, 'SECRET_DETECTED');
-      if (item && typeof item === 'object') for (const [key, entry] of Object.entries(item)) {
-        if (!scanTextForSecrets(key).ok) throw new RequestError(422, 'SECRET_DETECTED');
-        remaining.push(entry);
-      }
-    }
-  }
-  return value;
-}
-async function allowed(request: Request, env: Env, route: 'trace' | 'asset'): Promise<Response | undefined> {
-  const now = Date.now(), bucket = Math.floor(now / BUCKET_MS), limit = route === 'trace' ? TRACE_LIMIT : ASSET_LIMIT;
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
-  const key = await sha256(`${env.IP_HASH_SALT ?? env.ADMIN_TOKEN ?? ''}\0${route}\0${ip}`);
-  const row = await env.DB.prepare(`INSERT INTO rate_limits (ip_hash, bucket, count) VALUES (?, ?, 1)
-    ON CONFLICT(ip_hash, bucket) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count`).bind(key, bucket, limit).first<{ count: number }>();
-  if (!row) return json({ error: 'RATE_LIMITED' }, 429, { 'Retry-After': String(Math.ceil((BUCKET_MS - now % BUCKET_MS) / 1000)) });
-  if (row.count === 1 && Math.random() < 0.02) await env.DB.prepare('DELETE FROM rate_limits WHERE bucket < ?').bind(bucket - 60).run();
-}
+interface PageMeta { title: string; description: string; image?: string; indexed: boolean; links?: string }
 async function claim(env: Env, key: string, bytes: number): Promise<void> {
   const result = await env.DB.prepare(`INSERT INTO storage_objects (object_key, bytes)
     SELECT ?, ? FROM storage_usage WHERE id = 1 AND total_bytes <= ?
@@ -92,26 +33,17 @@ async function claim(env: Env, key: string, bytes: number): Promise<void> {
 async function release(env: Env, key: string): Promise<void> {
   await env.DB.prepare('DELETE FROM storage_objects WHERE object_key = ?').bind(key).run();
 }
-function equalHashes(a: string, b: string): boolean {
-  let result = a.length ^ b.length;
-  for (let i = 0; i < 64; i++) result |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return result === 0;
-}
-async function admin(request: Request, env: Env): Promise<boolean> {
-  const candidate = request.headers.get('X-Admin-Token');
-  if (!env.ADMIN_TOKEN || !candidate || candidate.length > 1024) return false;
-  return equalHashes(await sha256(candidate), await sha256(env.ADMIN_TOKEN));
-}
 function matchesAsset(asset: Asset, stored: ObjectMetadata): boolean {
-  return stored.size === asset.bytes && stored.httpMetadata?.contentType === asset.mediaType && stored.customMetadata?.sha256 === asset.sha256 && stored.customMetadata.width === String(asset.width) && stored.customMetadata.height === String(asset.height);
+  return stored.size === asset.bytes && stored.httpMetadata?.contentType === asset.mediaType && stored.customMetadata?.sha256 === asset.sha256 && stored.customMetadata.width === String(asset.width) && stored.customMetadata.height === String(asset.height) && stored.customMetadata.durationMs === (asset.durationMs === undefined ? undefined : String(asset.durationMs));
 }
 async function uploadAsset(request: Request, env: Env, hash: string): Promise<Response> {
-  checkLength(request, MAX_ASSET_BYTES);
+  checkLength(request, MAX_VIDEO_BYTES);
   const limited = await allowed(request, env, 'asset');
   if (limited) return limited;
-  const bytes = await readBytes(request, MAX_ASSET_BYTES);
-  const meta = detectImageMeta(bytes);
-  if (!meta) return fail(415, 'UNSUPPORTED_IMAGE');
+  const bytes = await readBytes(request, MAX_VIDEO_BYTES);
+  const meta = detectMediaMeta(bytes);
+  if (!meta) return fail(415, 'UNSUPPORTED_MEDIA');
+  if (bytes.length > maxAssetBytes(meta.mediaType)) return fail(413, 'TOO_LARGE');
   if (await sha256(bytes) !== hash) return fail(400, 'HASH_MISMATCH');
   const key = `assets/${hash}`;
   const asset: Asset = { ...meta, sha256: hash, bytes: bytes.length };
@@ -120,23 +52,21 @@ async function uploadAsset(request: Request, env: Env, hash: string): Promise<Re
     return matchesAsset(asset, existing) ? new Response(null, { status: 204 }) : fail(409, 'ASSET_CONFLICT');
   }
   await claim(env, key, bytes.length);
-  const written = await env.BUCKET.put(key, bytes, { onlyIf: createOnly(), httpMetadata: { contentType: meta.mediaType }, customMetadata: { sha256: hash, width: String(meta.width), height: String(meta.height) } });
+  const written = await env.BUCKET.put(key, bytes, { onlyIf: createOnly(), httpMetadata: { contentType: meta.mediaType }, customMetadata: { sha256: hash, width: String(meta.width), height: String(meta.height), ...(meta.durationMs === undefined ? {} : { durationMs: String(meta.durationMs) }) } });
   if (!written) return fail(409, 'ASSET_CONFLICT');
   return json(asset, 201);
-}
-function sumUsage(bundle: RunGistBundle, key: 'freshInputTokens' | 'cacheReadTokens' | 'outputTokens'): number {
-  const n = bundle.sessions.reduce((sum, s) => sum + s.usage[key], 0);
-  if (!Number.isSafeInteger(n)) throw new RequestError(422, 'INVALID_USAGE');
-  return n;
 }
 async function publish(request: Request, url: URL, env: Env): Promise<Response> {
   checkLength(request, MAX_BUNDLE_BYTES);
   const limited = await allowed(request, env, 'trace');
   if (limited) return limited;
+  const board = await publishTarget(request, env);
   const checked = await validateBundle(decodeJson(await readBytes(request, MAX_BUNDLE_BYTES)));
   if (!checked.ok) return fail(checked.error === 'BUNDLE_TOO_LARGE' ? 413 : 422, checked.error);
-  const b = checked.bundle;
-  const totals = [sumUsage(b, 'freshInputTokens'), sumUsage(b, 'cacheReadTokens'), sumUsage(b, 'outputTokens')];
+  const b = checked.bundle, leaks = scanTraceForLeaks(b);
+  if (leaks.length) return json({ error: 'UNSCRUBBED_CONTENT', findings: leaks.slice(0, 20).map(({ category, severity, location }) => ({ category, severity, location })), total: leaks.length }, 422);
+  const usage = measuredUsage(b.sessions), totals = [usage.freshInputTokens, usage.cacheReadTokens, usage.outputTokens];
+  if (!totals.every(Number.isSafeInteger)) return fail(422, 'INVALID_USAGE');
   for (const asset of b.assets) {
     const stored = await env.BUCKET.head(`assets/${asset.sha256}`);
     if (!stored) return fail(422, 'ASSET_MISSING');
@@ -155,13 +85,14 @@ async function publish(request: Request, url: URL, env: Env): Promise<Response> 
     WHERE object_key IN (${assetKeys.map(() => '?').join(', ')})) = ${assetKeys.length}` : '';
   const trace = env.DB.prepare(`INSERT INTO traces (id, root_hash, title, summary, sessions_json, repo_url, step_count,
     checkpoint_count, commit_count, fresh_input_tokens, cache_read_tokens, output_tokens, primary_asset, listed,
-    manage_token_hash, received_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${assetsPresent} RETURNING id`)
+    manage_token_hash, received_at, secrets_scrubbed, values_scrubbed, outputs_withheld, nexus_fresh_input_tokens, nexus_cache_read_tokens)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${assetsPresent} RETURNING id`)
     .bind(id, rootHash, b.title, b.summary, canonicalJson(b.sessions), b.sessions.find(s => s.repo)?.repo?.url ?? null,
       b.steps.length, b.steps.filter(s => s.checkpoint || s.kind === 'checkpoint').length, b.steps.filter(s => s.commit).length, ...totals,
-      b.steps.findLast(s => s.checkpoint?.asset)?.checkpoint?.asset ?? b.assets[0]?.sha256 ?? null, listed, manageHash, new Date().toISOString(), ...assetKeys);
+      b.steps.findLast(s => s.checkpoint?.asset)?.checkpoint?.asset ?? b.assets.find(asset => !isVideo(asset))?.sha256 ?? null, listed, manageHash, new Date().toISOString(), ...factColumns(traceFacts(b)), ...assetKeys);
   const references = b.assets.map(({ sha256: hash }) => env.DB.prepare(`INSERT INTO trace_assets (trace_id, asset_sha256)
     SELECT ?, ? WHERE EXISTS (SELECT 1 FROM traces WHERE id = ? AND manage_token_hash = ?)`).bind(id, hash, id, manageHash));
-  const results = await env.DB.batch([trace, ...references]);
+  const results = await env.DB.batch([trace, ...references, ...(board ? [attachStatement(env, board, id)] : [])]);
   if (results.some(result => !result.success)) throw new RequestError(503, 'TRACE_STORE_UNAVAILABLE');
   if (!results[0].results.length) {
     await env.BUCKET.delete(key);
@@ -169,7 +100,8 @@ async function publish(request: Request, url: URL, env: Env): Promise<Response> 
     return fail(422, 'ASSET_MISSING');
   }
   const base = `${url.origin}/t/${id}`;
-  return json({ id, url: base, jsonUrl: `${base}.json`, mdUrl: `${base}.md`, rootHash, manageToken }, 201);
+  const onBoard = board && results.at(-1)!.results.length ? { board: { slug: board, url: `${url.origin}/b/${board}` } } : {};
+  return json({ id, url: base, jsonUrl: `${base}.json`, mdUrl: `${base}.md`, rootHash, manageToken, ...onBoard }, 201);
 }
 async function deleteTrace(request: Request, env: Env, id: string): Promise<Response> {
   const row = await env.DB.prepare('SELECT manage_token_hash FROM traces WHERE id = ?').bind(id).first<{ manage_token_hash: string }>();
@@ -197,27 +129,41 @@ async function deleteTrace(request: Request, env: Env, id: string): Promise<Resp
   await release(env, key);
   return new Response(null, { status: 204, headers: SAFE_HEADERS });
 }
+async function media(request: Request, env: Env, id: string, hash: string): Promise<Response> {
+  const live = await env.DB.prepare('SELECT 1 AS found FROM traces WHERE id = ? AND deleted_at IS NULL').bind(id).first();
+  const owned = live && await env.DB.prepare('SELECT 1 AS found FROM trace_assets WHERE trace_id = ? AND asset_sha256 = ?').bind(id, hash).first();
+  const key = `assets/${hash}`, stored = owned ? await env.BUCKET.head(key) : null, type = stored?.httpMetadata?.contentType;
+  if (!stored || !type || !(imageTypes.has(type) || type === 'video/mp4')) return fail(404, 'NOT_FOUND');
+  const headers = { ...MEDIA_HEADERS, 'Content-Type': type, 'Accept-Ranges': 'bytes' }, range = byteRange(request.headers.get('Range'), stored.size);
+  if (range === 'unsatisfiable') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${stored.size}` } });
+  const part = range ?? { offset: 0, length: stored.size }, object = request.method === 'HEAD' ? undefined : await env.BUCKET.get(key, range ? { range } : undefined);
+  if (request.method !== 'HEAD' && !object) return fail(404, 'NOT_FOUND');
+  return new Response(object?.body ?? null, { status: range ? 206 : 200, headers: { ...headers, 'Content-Length': String(part.length), ...(range ? { 'Content-Range': `bytes ${part.offset}-${part.offset + part.length - 1}/${stored.size}` } : {}) } });
+}
 const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-async function page(request: Request, url: URL, env: Env, trace?: TraceRow, status = 200): Promise<Response> {
+function traceMeta(trace: TraceRow, url: URL): PageMeta {
+  const image = trace.primary_asset && new RegExp(`^${HASH}$`).test(trace.primary_asset) ? `${url.origin}/a/${trace.primary_asset}` : undefined;
+  return { title: trace.title, description: trace.summary, ...(image ? { image } : {}), indexed: trace.listed === 1, links: `<p><a href="/t/${trace.id}.json">JSON</a> · <a href="/t/${trace.id}.md">Markdown</a></p>` };
+}
+async function page(request: Request, url: URL, env: Env, meta?: PageMeta, status = 200): Promise<Response> {
   const asset = await env.ASSETS.fetch(new Request(new URL('/index.html', url), { method: 'GET' }));
   if (!asset.ok) return fail(503, 'PAGE_UNAVAILABLE');
   let html = await asset.text();
-  if (trace) {
-    const title = escapeHtml(trace.title), summary = escapeHtml(trace.summary);
-    const image = trace.primary_asset && new RegExp(`^${HASH}$`).test(trace.primary_asset) ? escapeHtml(`${url.origin}/a/${trace.primary_asset}`) : '';
-    const meta = [
+  if (meta) {
+    const title = escapeHtml(meta.title), summary = escapeHtml(meta.description), image = meta.image ? escapeHtml(meta.image) : '';
+    const tags = [
       `<meta property="og:title" content="${title}">`, `<meta property="og:description" content="${summary}">`,
       ...(image ? [`<meta property="og:image" content="${image}">`] : []),
       `<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">`,
       `<meta name="twitter:title" content="${title}">`, `<meta name="twitter:description" content="${summary}">`,
       ...(image ? [`<meta name="twitter:image" content="${image}">`] : []),
-      ...(trace.listed === 0 ? ['<meta name="robots" content="noindex">'] : []),
+      ...(meta.indexed ? [] : ['<meta name="robots" content="noindex">']),
     ].join('\n');
     html = html.replace(/<title>[^<]*<\/title>/i, () => `<title>${title}</title>`);
-    html = html.includes('<!-- RUNGIST_METADATA -->') ? html.replace('<!-- RUNGIST_METADATA -->', () => meta) : html.replace(/<\/head>/i, () => `${meta}\n</head>`);
-    html = html.replace('<!-- RUNGIST_TRACE_LINKS -->', () => `<p><a href="/t/${trace.id}.json">JSON</a> · <a href="/t/${trace.id}.md">Markdown</a></p>`);
+    html = html.includes('<!-- RUNGIST_METADATA -->') ? html.replace('<!-- RUNGIST_METADATA -->', () => tags) : html.replace(/<\/head>/i, () => `${tags}\n</head>`);
+    if (meta.links) html = html.replace('<!-- RUNGIST_TRACE_LINKS -->', () => meta.links!);
   }
-  return new Response(request.method === 'HEAD' ? null : html, { status, headers: { ...SAFE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer', ...(trace?.listed === 0 || status === 404 ? { 'X-Robots-Tag': 'noindex' } : {}) } });
+  return new Response(request.method === 'HEAD' ? null : html, { status, headers: { ...SAFE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer', ...(meta?.indexed === false || status === 404 ? { 'X-Robots-Tag': 'noindex' } : {}) } });
 }
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url), path = url.pathname, method = request.method;
@@ -228,9 +174,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   if (path === '/api/traces') {
     if (method === 'GET') {
-      const { results } = await env.DB.prepare(`SELECT id, root_hash, title, summary, sessions_json, repo_url, step_count, checkpoint_count,
-        commit_count, fresh_input_tokens, cache_read_tokens, output_tokens, primary_asset, listed, received_at
-        FROM traces WHERE listed = 1 AND deleted_at IS NULL ORDER BY received_at DESC, id LIMIT 50`).all();
+      const { results } = await env.DB.prepare(`SELECT ${TRACE_COLUMNS.join(', ')} FROM traces WHERE listed = 1 AND deleted_at IS NULL ORDER BY received_at DESC, id LIMIT 50`).all();
       return json({ traces: results });
     }
     if (method === 'POST') return publish(request, url, env);
@@ -238,29 +182,52 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   const apiTrace = path.match(new RegExp(`^/api/traces/(${ID})$`));
   if (apiTrace) return method === 'DELETE' ? deleteTrace(request, env, apiTrace[1]) : fail(405, 'METHOD_NOT_ALLOWED');
+  const boards = await boardApi(request, url, env, ID);
+  if (boards) return boards;
   const apiAsset = path.match(new RegExp(`^/api/assets/(${HASH})$`));
   if (apiAsset) return method === 'PUT' ? uploadAsset(request, env, apiAsset[1]) : fail(405, 'METHOD_NOT_ALLOWED');
   const asset = path.match(new RegExp(`^/a/(${HASH})$`));
   if (asset && get) {
-    const obj = await env.BUCKET.get(`assets/${asset[1]}`), media = obj?.httpMetadata?.contentType;
-    if (!obj || !media || !imageTypes.has(media)) return fail(404, 'NOT_FOUND');
-    return new Response(method === 'HEAD' ? null : obj.body, { headers: { 'Content-Type': media, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; sandbox" } });
+    const obj = await env.BUCKET.get(`assets/${asset[1]}`), kind = obj?.httpMetadata?.contentType;
+    if (!obj || !kind || !imageTypes.has(kind)) return fail(404, 'NOT_FOUND');
+    return new Response(method === 'HEAD' ? null : obj.body, { headers: { ...MEDIA_HEADERS, 'Content-Type': kind } });
+  }
+  const clip = get && path.match(new RegExp(`^/t/(${ID})/media/(${HASH})$`));
+  if (clip) return media(request, env, clip[1], clip[2]);
+  if (get && path === '/favicon.svg') return svg(method, renderIconSvg());
+  const art = get && path.match(new RegExp(`^/t/(${ID})/(card|badge)\\.svg$`));
+  if (art) {
+    const row = await env.DB.prepare('SELECT title, root_hash, step_count, checkpoint_count, commit_count, fresh_input_tokens, cache_read_tokens, sessions_json FROM traces WHERE id = ? AND deleted_at IS NULL').bind(art[1]).first<TraceCardRow>();
+    if (!row) return fail(404, 'NOT_FOUND');
+    const card = traceCardFromRow(row);
+    return svg(method, art[2] === 'card' ? renderTraceOgSvg(card, { host: url.host }) : renderTraceBadgeSvg(card));
+  }
+  const boardArt = get && path.match(new RegExp(`^/b/(${BOARD_SLUG})/card\\.svg$`));
+  if (boardArt) {
+    const card = await boardCard(env, boardArt[1]);
+    return card ? svg(method, renderBoardOgSvg(card, { host: url.host })) : fail(404, 'NOT_FOUND');
   }
   const trace = path.match(new RegExp(`^/t/(${ID})(?:\\.(json|md)|/)?$`));
   if (trace && get) {
     const [, id, extension] = trace;
     const metadata = await env.DB.prepare('SELECT id, title, summary, primary_asset, listed FROM traces WHERE id = ? AND deleted_at IS NULL').bind(id).first<TraceRow>();
     if (!metadata) return extension ? fail(404, 'NOT_FOUND') : page(request, url, env, undefined, 404);
-    if (!extension) return page(request, url, env, metadata);
+    if (!extension) return page(request, url, env, traceMeta(metadata, url));
     const obj = await env.BUCKET.get(`traces/${id}.json`);
     if (!obj) return fail(404, 'NOT_FOUND');
     if (extension === 'json') return new Response(method === 'HEAD' ? null : obj.body, { headers: readHeaders('application/json') });
     return new Response(method === 'HEAD' ? null : renderMarkdown(JSON.parse(await obj.text()) as RunGistBundle), { headers: readHeaders('text/markdown; charset=utf-8') });
   }
   if (path === '/install.sh' && get) return new Response(method === 'HEAD' ? null : INSTALL_SCRIPT, { headers: { ...SAFE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } });
-  if (path === '/' && get) return page(request, url, env);
+  if ((path === '/' || path === '/boards') && get) return page(request, url, env);
+  const boardPage = path.match(new RegExp(`^/b/(${BOARD_SLUG})/?$`));
+  if (boardPage && get) {
+    const board = await boardMeta(env, boardPage[1]);
+    return board ? page(request, url, env, { title: `${board.name} · RunGist proof board`, description: board.description || 'Coding-agent runs on one page, each re-verified in your browser.', indexed: false }) : page(request, url, env, undefined, 404);
+  }
   if (get && /^\/t\/[^/.]+\/?$/.test(path)) return page(request, url, env, undefined, 404);
-  if (/^\/(?:api|t|a)(?:\/|$)/.test(path)) return fail(404, 'NOT_FOUND');
+  if (get && /^\/b\/[^/.]+\/?$/.test(path)) return page(request, url, env, undefined, 404);
+  if (/^\/(?:api|t|a|b)(?:\/|$)/.test(path)) return fail(404, 'NOT_FOUND');
   return env.ASSETS.fetch(request);
 }
 export async function handleRequest(request: Request, env: Env): Promise<Response> {

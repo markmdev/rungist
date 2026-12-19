@@ -6,7 +6,7 @@ export class Player {
   private raf = 0;
   private last = 0;
   private listeners = new Set<() => void>();
-  private frames = new Set<(x: number) => void>();
+  private frames = new Set<(x: number, glide: boolean) => void>();
   private snap: Snapshot = { step: 0, call: 0, playing: false, speed: 1 };
   constructor(private weights: number[] = [1]) {}
 
@@ -19,15 +19,15 @@ export class Player {
     for (let i = 0; i < step; i++) before += this.weights[i];
     return (before + this.frac() * this.weights[step]) / total;
   }
-  private emit(playing = this.snap.playing, speed = this.snap.speed): void {
+  private emit(playing = this.snap.playing, speed = this.snap.speed, glide = false): void {
     const step = this.stepAt(), call = Math.min(this.weights[step] - 1, Math.max(0, Math.floor(this.frac() * this.weights[step] - 1e-9)));
-    for (const frame of this.frames) frame(this.x());
+    for (const frame of this.frames) frame(this.x(), glide);
     if (step === this.snap.step && call === this.snap.call && playing === this.snap.playing && speed === this.snap.speed) return;
     this.snap = { step, call, playing, speed };
     for (const listener of this.listeners) listener();
   }
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
-  onFrame(frame: (x: number) => void): () => void { this.frames.add(frame); frame(this.x()); return () => this.frames.delete(frame); }
+  onFrame(frame: (x: number, glide: boolean) => void): () => void { this.frames.add(frame); frame(this.x(), false); return () => this.frames.delete(frame); }
   snapshot = (): Snapshot => this.snap;
   load(weights: number[], step: number): void {
     cancelAnimationFrame(this.raf);
@@ -35,7 +35,8 @@ export class Player {
     this.pos = Math.min(this.n, Math.max(1, step + 1));
     this.emit(false);
   }
-  goto(step: number): void { this.pos = Math.min(this.n, Math.max(1, step + 1)); this.emit(); }
+  // WHY: a jump between steps glides; dragging and playback must track the pointer and the clock exactly.
+  goto(step: number): void { this.pos = Math.min(this.n, Math.max(1, step + 1)); this.emit(undefined, undefined, true); }
   nudge(delta: number): void { this.goto(this.stepAt() + delta); }
   seek(x: number): void {
     const total = this.weights.reduce((a, b) => a + b, 0);

@@ -1,1 +1,1 @@
-{"extends":"../../../tsconfig.base.json","compilerOptions":{"rootDir":".","outDir":"../dist/tests","tsBuildInfoFile":"../dist/tests/build.tsbuildinfo","types":["node"]},"include":["worker.test.ts"],"references":[{"path":".."}]}
+{"extends":"../../../tsconfig.base.json","compilerOptions":{"rootDir":".","outDir":"../dist/tests","tsBuildInfoFile":"../dist/tests/build.tsbuildinfo","types":["node"]},"include":["*.test.ts","harness.ts"],"references":[{"path":".."}]}

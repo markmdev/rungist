@@ -1,18 +1,27 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson, makeTraceId, renderMarkdown, sha256 } from '@rungist/core';
+import { listen, memory } from '../../worker/dist/tests/harness.js';
 
 const run = promisify(execFile);
 const bin = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
 const png = fileURLToPath(new URL('../../core/tests/fixtures/tiny.png', import.meta.url));
+const mp4 = fileURLToPath(new URL('../../core/tests/fixtures/tiny.mp4', import.meta.url));
+const blue = fileURLToPath(new URL('../../core/tests/fixtures/tiny-blue.mp4', import.meta.url));
+const seed = fileURLToPath(new URL('../../../scripts/seed-showcase.mjs', import.meta.url));
 const invoke = (repo, ...args) => run(process.execPath, [bin, ...args], { cwd: repo });
+async function worker(t) {
+  const { env, objects, db } = memory(), server = await listen(env);
+  t.after(async () => { await server.close(); db.close(); });
+  return { origin: server.origin, objects };
+}
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 const jsonl = (path, rows) => writeFile(path, rows.map(x => JSON.stringify(x)).join('\n'));
 async function setup(t) {
@@ -198,4 +207,181 @@ await test('verify --github rejects a matching commit outside the claiming sessi
   b.provenance.stepHashes = await computeStepHashes(b.steps);
   await writeFile(file, canonicalJson(b));
   await assert.rejects(verify(), { code: 1, stderr: /outside-session/ });
+});
+
+await test('publish --board sends the board slug and key, accepts the key from the environment and refuses half a target', async t => {
+  const { repo, code } = await setup(t);
+  const key = ['rgb', 'c'.repeat(64)].join('_');
+  const seen = [];
+  let attach = true;
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks), rootHash = await sha256(body), id = makeTraceId(JSON.parse(body.toString()).title, rootHash);
+    seen.push({ slug: req.headers['x-board-slug'], key: req.headers['x-board-token'] });
+    res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id, rootHash, manageToken: 'manage_test_xxxxxxxxxx', ...(attach && req.headers['x-board-slug'] ? { board: { slug: req.headers['x-board-slug'] } } : {}) }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const endpoint = `http://127.0.0.1:${server.address().port}`;
+  const publish = (title, args, env = {}) => run(process.execPath, [bin, 'publish', code, '--endpoint', endpoint, '--title', title, ...args], { cwd: repo, env: { ...process.env, RUNGIST_BOARD_KEY: '', ...env } });
+  const first = await publish('On a board', ['--board', 'launch-week', '--board-key', key]);
+  assert.match(first.stdout, new RegExp(`Board: ${endpoint}/b/launch-week`)); assert.ok(!first.stdout.includes(key));
+  await publish('From the environment', ['--board', 'launch-week'], { RUNGIST_BOARD_KEY: key });
+  await publish('No board', [], { RUNGIST_BOARD_KEY: key });
+  assert.deepEqual(seen, [{ slug: 'launch-week', key }, { slug: 'launch-week', key }, { slug: undefined, key: undefined }]);
+  for (const args of [['--board', 'launch-week'], ['--board-key', key], ['--board', 'Launch Week', '--board-key', key], ['--board', 'launch-week', '--board-key', 'not-a-key']]) {
+    await assert.rejects(publish('Refused', args), { code: 1, stderr: /needs --board <slug> and its key/ });
+  }
+  assert.equal(seen.length, 3);
+  attach = false;
+  await assert.rejects(publish('Not attached', ['--board', 'launch-week', '--board-key', key]), { code: 1, stderr: /did not add it to the board/ });
+});
+
+await test('pr-comment renders a receipt for a file or a live URL, matches a pull request and rejects a foreign link', async t => {
+  const { repo, code, sha } = await setup(t);
+  const file = join(repo, 'run.json'), out = join(repo, 'receipt.md');
+  await invoke(repo, 'publish', code, '--title', 'Receipt run', '--dry-run', '--out', file);
+  const stored = await readFile(file, 'utf8'), id = makeTraceId('Receipt run', await sha256(stored));
+  const local = await invoke(repo, 'pr-comment', file);
+  assert.ok(local.stdout.startsWith('<!-- rungist-receipt -->\n### RunGist receipt · Unaltered\n'));
+  assert.match(local.stdout, /\| Commits \| 1 recorded \|/); assert.match(local.stdout, new RegExp(`\\| 2 \\| \`${sha.slice(0, 7)}\` \\| improve app \\|`));
+  assert.match(local.stdout, /outside-workspace outputs withheld/); assert.doesNotMatch(local.stdout, /Replay Agent Run|river signal|publisher@example\.test/);
+  const linked = await invoke(repo, 'pr-comment', file, '--url', `https://rungist.example.test/t/${id}`, '--out', out);
+  assert.match(linked.stdout, /Wrote the receipt to receipt\.md/);
+  assert.ok((await readFile(out, 'utf8')).includes(`**[Replay Agent Run](https://rungist.example.test/t/${id})**`));
+  await assert.rejects(invoke(repo, 'pr-comment', file, '--url', `https://rungist.example.test/t/other-${'0'.repeat(16)}`), { code: 1, stderr: /does not link to this run/ });
+  await assert.rejects(invoke(repo, 'pr-comment', file, '--pr', 'https://example.test/pull/1'), { code: 1, stderr: /pull request URL like/ });
+
+  const server = createServer((req, res) => req.url === `/t/${id}.json` ? res.writeHead(200, { 'Content-Type': 'application/json' }).end(stored) : res.writeHead(404).end());
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const live = `http://127.0.0.1:${server.address().port}/t/${id}`;
+  const mock = join(repo, 'mock-github.mjs'), committedAt = JSON.parse(stored).steps.find(s => s.commit).commit.committedAt;
+  await writeFile(mock, `const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    if (!target.startsWith('https://api.github.com/')) return real(url, init);
+    if (init?.headers?.Authorization !== 'Bearer test-token') throw new Error('Missing GitHub token');
+    if (target === 'https://api.github.com/repos/example/demo/commits/${sha}') return Response.json(${JSON.stringify({ sha, commit: { committer: { date: committedAt } } })});
+    if (target === 'https://api.github.com/repos/example/demo/pulls/7/commits?per_page=100') return Response.json([{ sha: '${sha}', commit: { message: 'improve app' } }, { sha: '${'9'.repeat(40)}', commit: { message: 'manual tweak' } }]);
+    throw new Error('Unexpected URL');
+  };`);
+  const comment = (...flags) => run(process.execPath, ['--import', mock, bin, 'pr-comment', `${live}.md`, '--pr', 'https://github.com/example/demo/pull/7', ...flags], { cwd: repo, env: { ...process.env, GH_TOKEN: 'test-token' } });
+  const receipt = await comment();
+  assert.match(receipt.stdout, /and the root matches the link/);
+  assert.match(receipt.stdout, /\| Pull request \| 1 of 2 commits in example\/demo#7 are recorded in this run \|/);
+  await assert.rejects(comment('--github'), { code: 1, stdout: '', stderr: /outside-session/ });
+  assert.match(receipt.stdout, /\| `9999999` \| manual tweak \| No \|/);
+  assert.ok(receipt.stdout.includes(`**[Replay Agent Run](${live})**`));
+  await writeFile(file, stored.replace('Receipt run', 'Receipt ruN'));
+  await assert.rejects(invoke(repo, 'pr-comment', file), { code: 1 });
+});
+
+await test('publish reads an Aider history and a Gemini session, and refuses a file that is neither', async t => {
+  const { repo } = await setup(t);
+  const fixture = name => fileURLToPath(new URL(`../../core/tests/fixtures/${name}`, import.meta.url));
+  const history = join(repo, '.aider.chat.history.md'), out = join(repo, 'aider.json');
+  await writeFile(history, (await import('../../core/tests/fixtures/session-aider.mjs')).default);
+  const aider = await invoke(repo, 'publish', history, '--dry-run', '--out', out);
+  assert.match(aider.stdout, /1 sessions · \d+ steps/);
+  const bundle = JSON.parse(await readFile(out, 'utf8'));
+  assert.deepEqual([bundle.sessions[0].agent, bundle.sessions[0].timeSource, bundle.sessions[0].cliVersion], ['aider', 'local-clock', '0.86.0']);
+  assert.ok(bundle.sessions[0].unreportedUsage.includes('cacheReadTokens'));
+  assert.equal(bundle.steps.find(s => s.prompt).prompt, 'Add bounded retries\nLeave the timeout alone.');
+  await invoke(repo, 'verify', out);
+  const gemini = join(repo, 'gemini-out.json');
+  await invoke(repo, 'publish', fixture('session-gemini.json'), '--dry-run', '--out', gemini);
+  assert.equal(JSON.parse(await readFile(gemini, 'utf8')).sessions[0].agent, 'gemini');
+  const notes = join(repo, 'notes.txt');
+  await writeFile(notes, 'just some notes\n');
+  await assert.rejects(invoke(repo, 'publish', notes, '--dry-run'), error => /notes\.txt is not a session this build can read/.test(error.stderr) && !/at .*\.js/.test(error.stderr));
+});
+
+await test('a clip checkpoint travels with its poster, prompts are replaced in order, and a reviewed account name can stay', async t => {
+  const { repo, code, claude, sha } = await setup(t);
+  const out = join(repo, 'film.json'), still = await sha256(await readFile(png)), clip = await sha256(await readFile(mp4));
+  await assert.rejects(invoke(repo, 'checkpoint', 'Cut', '--video', mp4), error => error.code === 1 && /needs --image/.test(error.stderr));
+  await assert.rejects(invoke(repo, 'checkpoint', 'Cut', '--image', png, '--video', png), { code: 1 });
+  await invoke(repo, 'checkpoint', 'First cut', '--image', png, '--video', mp4);
+  const publish = (...extra) => invoke(repo, 'publish', claude, code, '--title', 'Film', '--dry-run', '--out', out, ...extra);
+  await assert.rejects(publish('--public-prompt', 'One', '--public-prompt', 'Two', '--public-prompt', 'Three'), error => error.code === 1 && /Only 2 prompts/.test(error.stderr));
+  assert.match((await publish('--public-prompt', 'First public', '--public-prompt', 'Second public')).stdout, /2 assets/);
+  const b = JSON.parse(await readFile(out, 'utf8'));
+  assert.deepEqual(b.steps.filter(s => s.prompt).map(s => [s.prompt, s.promptEdited]), [['First public', true], ['Second public', true]]);
+  assert.deepEqual([b.steps.at(-1).checkpoint.asset, b.steps.at(-1).checkpoint.video], [still, clip]);
+  assert.deepEqual(b.assets.find(a => a.sha256 === clip), { sha256: clip, mediaType: 'video/mp4', bytes: (await readFile(mp4)).length, width: 64, height: 36, durationMs: 1000 });
+  assert.equal(b.assets.find(a => a.sha256 === still).durationMs, undefined);
+  assert.match((await invoke(repo, 'verify', out)).stdout, /Verified/);
+
+  const plain = join(repo, 'plain.json'), filled = join(repo, 'filled.json');
+  await rm(join(repo, '.rungist'), { recursive: true, force: true });
+  await invoke(repo, 'publish', code, '--title', 'Plain', '--dry-run', '--out', plain);
+  await assert.rejects(invoke(repo, 'backfill', '--repo', repo, '--bundle', plain, '--videos', `${sha}:${mp4}`, '--out', filled), error => error.code === 1 && /already has a screenshot/.test(error.stderr));
+  await invoke(repo, 'backfill', '--repo', repo, '--bundle', plain, '--screenshots', `${sha}:${png}`, '--videos', `${sha}:${mp4}`, '--out', filled);
+  const f = JSON.parse(await readFile(filled, 'utf8')), cut = f.steps.find(s => s.commit?.sha === sha).checkpoint;
+  assert.deepEqual([cut.capturedBy, cut.asset, cut.video], ['backfill', still, clip]);
+  assert.deepEqual(f.assets.map(a => a.mediaType).sort(), ['image/png', 'video/mp4']);
+  assert.match(f.steps.find(s => s.commit?.sha === sha).changes.files[0].diff, /-before\n\+after/);
+  await invoke(repo, 'verify', filled);
+  await invoke(repo, 'backfill', '--repo', repo, '--bundle', plain, '--screenshots', `${sha}:${png}`, '--redact-literal', 'after', '--out', filled);
+  assert.match(JSON.parse(await readFile(filled, 'utf8')).steps.find(s => s.commit?.sha === sha).changes.files[0].diff, /-before\n\+\[REDACTED\]/);
+
+  const name = userInfo().username, said = join(repo, 'said.jsonl'), kept = join(repo, 'kept.json');
+  const row = (n, type, payload) => ({ timestamp: `2025-12-01T12:01:0${n}Z`, type, payload });
+  await jsonl(said, [row(0, 'session_meta', { cwd: repo, provider: 'fireworks' }), row(1, 'turn_context', { model: 'nexus-auto' }), row(2, 'response_item', { type: 'message', role: 'user', content: `Please ${name} the frame` })]);
+  await invoke(repo, 'publish', said, '--title', 'Said', '--dry-run', '--out', kept);
+  assert.equal(JSON.parse(await readFile(kept, 'utf8')).steps[0].prompt, 'Please [REDACTED] the frame');
+  await invoke(repo, 'publish', said, '--title', 'Said', '--dry-run', '--out', kept, '--keep-literal', name);
+  assert.equal(JSON.parse(await readFile(kept, 'utf8')).steps[0].prompt, `Please ${name} the frame`);
+  await invoke(repo, 'publish', said, '--title', 'Said', '--dry-run', '--out', kept, '--keep-literal', name, '--redact-literal', name);
+  assert.equal(JSON.parse(await readFile(kept, 'utf8')).steps[0].prompt, 'Please [REDACTED] the frame');
+});
+
+await test('backfill drops a replaced clip from the bundle unless another step still plays it, so the old cut is never uploaded', async t => {
+  const { repo, code, sha } = await setup(t);
+  await writeFile(join(repo, 'app.txt'), 'recut\n'); git(repo, 'commit', '-qam', 'recut the scene');
+  const second = git(repo, 'rev-parse', 'HEAD');
+  const still = await sha256(await readFile(png)), old = await sha256(await readFile(mp4)), recut = await sha256(await readFile(blue));
+  const plain = join(repo, 'plain.json'), shared = join(repo, 'shared.json'), half = join(repo, 'half.json'), done = join(repo, 'done.json');
+  const read = async path => { const b = JSON.parse(await readFile(path, 'utf8')); return { assets: b.assets.map(a => a.sha256).sort(), cuts: b.steps.filter(s => s.checkpoint).map(s => [s.commit.sha, s.checkpoint.asset, s.checkpoint.video]) }; };
+  const backfill = (from, to, ...flags) => invoke(repo, 'backfill', '--repo', repo, '--bundle', from, '--out', to, ...flags);
+  await invoke(repo, 'publish', code, '--title', 'Recut', '--dry-run', '--out', plain);
+  await backfill(plain, shared, '--screenshots', `${sha}:${png},${second}:${png}`, '--videos', `${sha}:${mp4},${second}:${mp4}`);
+  assert.deepEqual(await read(shared), { assets: [still, old].sort(), cuts: [[sha, still, old], [second, still, old]] });
+
+  await backfill(shared, half, '--videos', `${sha}:${blue}`);
+  assert.deepEqual(await read(half), { assets: [still, old, recut].sort(), cuts: [[sha, still, recut], [second, still, old]] });
+  await backfill(half, done, '--videos', `${second}:${blue}`);
+  assert.deepEqual(await read(done), { assets: [still, recut].sort(), cuts: [[sha, still, recut], [second, still, recut]] });
+  assert.match((await invoke(repo, 'verify', done)).stdout, /Verified/);
+
+  const fixture = join(repo, 'fixture'), { origin, objects } = await worker(t);
+  await mkdir(join(fixture, 'media'), { recursive: true });
+  await copyFile(done, join(fixture, 'bundle.json'));
+  for (const [name, path] of [['poster.png', png], ['first-cut.mp4', mp4], ['recut.mp4', blue]]) await copyFile(path, join(fixture, 'media', name));
+  const seeded = await run(process.execPath, [seed, '--endpoint', origin, '--fixture', fixture]);
+  assert.match(seeded.stdout, /2 media files/); assert.doesNotMatch(seeded.stdout, /first-cut/);
+  assert.deepEqual([...objects.keys()].filter(key => key.startsWith('assets/')).sort(), [still, recut].sort().map(hash => `assets/${hash}`));
+  const url = seeded.stdout.match(/^http:\/\/127\.0\.0\.1:\d+\/t\/[a-z0-9-]+$/m)[0];
+  assert.deepEqual(await Promise.all([recut, old].map(async hash => (await fetch(`${url}/media/${hash}`)).status)), [200, 404]);
+  assert.match((await invoke(repo, 'verify', url)).stdout, /^Verified \d+ steps\nrootHash: [a-f0-9]{64}\n$/);
+});
+
+await test('verify and pr-comment recompute a published run whose checkpoints are clips, and catch a clip that was swapped', async t => {
+  const { repo } = await setup(t), { origin, objects } = await worker(t);
+  const seeded = await run(process.execPath, [seed, '--endpoint', origin]);
+  assert.match(seeded.stdout, /6 steps · 6 media files/);
+  const url = seeded.stdout.match(/^http:\/\/127\.0\.0\.1:\d+\/t\/[a-z0-9-]+$/m)[0];
+  const verified = await invoke(repo, 'verify', url);
+  assert.match(verified.stdout, /^Verified 6 steps\nrootHash: [a-f0-9]{64}\n$/);
+  assert.match((await invoke(repo, 'verify', `${url}.json`)).stdout, /^Verified 6 steps\n/);
+  const receipt = await invoke(repo, 'pr-comment', url);
+  assert.ok(receipt.stdout.startsWith('<!-- rungist-receipt -->\n### RunGist receipt · Unaltered\n'));
+  assert.ok(receipt.stdout.includes(`**[Replay Agent Run](${url})**`));
+  assert.match(receipt.stdout, /and the root matches the link/);
+
+  const film = [...objects.entries()].find(([, object]) => object.httpMetadata.contentType === 'video/mp4');
+  objects.set(film[0], { ...film[1], bytes: film[1].bytes.map((byte, i) => i === film[1].bytes.length - 1 ? byte ^ 1 : byte) });
+  for (const command of ['verify', 'pr-comment']) await assert.rejects(invoke(repo, command, url), { code: 1, stdout: '', stderr: /Remote bundle verification failed: INVALID_ASSET/ });
 });

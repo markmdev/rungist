@@ -1,5 +1,5 @@
 import { Suspense, use, useState } from 'react';
-import { renderMarkdown, UNTRUSTED_HEADER } from '@rungist/core';
+import { digestRows, isVideo, redactionRuleLabel, renderMarkdown, UNTRUSTED_HEADER } from '@rungist/core';
 import type { RunGistBundle, RuleCount } from '@rungist/core';
 import { loadMarkdown } from '../lib/api.js';
 import { day, dur, midHash, num, plural, shortHash, sLabel } from '../lib/format.js';
@@ -7,10 +7,12 @@ import { claimedCommits } from '../lib/github.js';
 import { cumulativeTree, failed, hasAnyChanges, safeRepoUrl, sourceLabel, stepMs } from '../lib/model.js';
 import type { Proof } from '../lib/proof.js';
 import { Diff, Prose } from './Code.js';
-import { Branch, Ring, Shield, Warn } from './icons.js';
+import { Branch, Cross, Ring, Warn } from './icons.js';
+import { Mark, Rosette } from './Rosette.js';
+import { Telemetry, Waterfall } from './Stage.js';
 
-export type Tab = 'changed' | 'agents' | 'proof';
-const tabs: [Tab, string][] = [['changed', 'What Changed'], ['agents', 'For Agents'], ['proof', 'Proof & Privacy']];
+export type Tab = 'changed' | 'tools' | 'telemetry' | 'agents' | 'proof';
+const tabs: [Tab, string][] = [['changed', 'Diff'], ['tools', 'Tools'], ['telemetry', 'Telemetry'], ['agents', 'For Agents'], ['proof', 'Proof & Privacy']];
 
 function Changed({ bundle, index }: { bundle: RunGistBundle; index: number }) {
   const step = bundle.steps[index], files = step.changes?.files ?? [], withDiff = files.filter(f => f.diff);
@@ -77,20 +79,11 @@ function Agents({ bundle, id, edited, onCopy }: { bundle: RunGistBundle; id: str
   </>;
 }
 
-const ruleNames: Record<string, string> = {
-  'workspace-path': 'Workspace paths → ./', 'outside-path': 'Outside paths → [OUTSIDE_WORKSPACE]', 'home-path': 'Home paths → ~/', literal: 'Publisher’s own values', 'email-address': 'Email addresses',
-  'api-token': 'API tokens', bearer: 'Bearer tokens', 'aws-key': 'AWS keys', 'google-key': 'Google keys', jwt: 'JWTs', 'private-key': 'Private keys', 'secret-assignment': 'KEY=value secrets',
-  reasoning: 'Reasoning blobs', world_state: 'World state', 'unlisted-record': 'Record types not on the allow-list', 'developer-message': 'Developer messages', 'creator_*': 'Creator account fields',
-  base_instructions: 'Base instructions', rate_limits: 'Rate-limit and credit fields', response_id: 'Raw response ids', sidechain: 'Subagent side chains', 'duplicate-tool-call': 'Duplicate tool calls',
-  developer_instructions: 'Developer instructions', root_turn_id: 'Root turn ids', 'invalid-jsonl': 'Unreadable lines', 'non-main-chain': 'Abandoned branches', 'meta-message': 'Meta messages',
-  'unlisted-role': 'Message roles not on the allow-list', 'publisher-prompt-override': 'Prompts replaced by the publisher', agent_id: 'Agent ids',
-  accountUuid: 'Account ids', organizationUuid: 'Organization ids', sessionId: 'Session ids', requestId: 'Request ids', turn_id: 'Turn ids', thread_id: 'Thread ids', session_id: 'Session ids',
-};
 const total = (rows: RuleCount[]) => rows.reduce((n, r) => n + r.count, 0);
 export function Counts({ report }: { report: RunGistBundle['redaction'] }) {
   const group = (label: string, rows: RuleCount[]) => <>
     <div className="rc"><span>{label}</span><b>{num(total(rows))}</b></div>
-    {rows.map(r => <div className="rc sub" key={r.rule}><span>{ruleNames[r.rule] ?? r.rule}</span><b>{num(r.count)}</b></div>)}
+    {rows.map(r => <div className="rc sub" key={r.rule}><span>{redactionRuleLabel(r.rule)}</span><b>{num(r.count)}</b></div>)}
   </>;
   return <div className="counts">
     <div className="rc"><span>Outputs withheld · outside the workspace</span><b>{num(report.withheldOutputs)}</b></div>
@@ -104,23 +97,32 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
   const images = proof.images === 'checking' ? undefined : proof.images, matched = images ? images.total - images.bad.length : 0;
   const done = !!chain && !proof.running && revealed === Infinity, n = bundle.steps.length, settled = done && proof.ok !== undefined;
   const claims = claimedCommits(bundle), onGithub = claims.filter(c => c.api), repo = safeRepoUrl(bundle.sessions.find(s => s.repo)?.repo?.url);
-  const broken = chain && chain.brokenAt >= 0 ? `Chain broken at ${sLabel(chain.brokenAt)}` : chain?.linkMatches === false ? 'Root hash does not match this link' : images?.unread ? 'An image could not be verified' : images?.bad.length ? 'An image does not match its hash' : undefined;
+  const kind = bundle.assets.some(isVideo) ? 'media file' : 'image';
+  const broken = chain && chain.brokenAt >= 0 ? `Chain broken at ${sLabel(chain.brokenAt)}` : chain?.linkMatches === false ? 'Root hash does not match this link' : images?.unread ? `${kind === 'image' ? 'An image' : 'A media file'} could not be verified` : images?.bad.length ? `${kind === 'image' ? 'An image' : 'A media file'} does not match its hash` : undefined;
   const report = github && github !== 'running' ? github : undefined;
   const limited = report?.checks.some(c => c.status === 'rate-limited'), outside = report?.checks.filter(c => c.status === 'outside-session').length ?? 0;
   const models = [...new Set(bundle.sessions.map(s => s.requestedModel))].join(', ');
   return <>
     <p className="lead">Every step is hashed with the one before it.<small>Change one character in any prompt, tool call or diff and every later link breaks. The link itself carries the first 16 characters of the root hash.</small></p>
+    {chain && <figure className={`seal-hero ${!settled ? 'checking' : local ? 'quiet' : proof.ok ? 'sealed' : 'void'}`}>
+      <Rosette digest={chain.root} size={196} state={!settled ? 'checking' : local ? 'quiet' : proof.ok ? 'sealed' : 'void'} />
+      <figcaption>
+        <span role="status">{!settled ? 'Recomputing the chain…' : local ? 'Step chain · not minted yet' : proof.ok ? `Unaltered · SHA-256 chain · ${plural(n, 'link')}` : `Void · ${broken ?? 'hash mismatch'}`}</span>
+        {digestRows(chain.root).map(row => <code key={row}>{row}</code>)}
+        <small>This seal is drawn from the root hash: 256 ticks, one per bit, and curves set by its first bytes. Change the record and it becomes a different seal.</small>
+      </figcaption>
+    </figure>}
     <div className="states">
       <div className={`state ${!settled || local ? '' : proof.ok ? 'ok' : 'void'}`}>
-        <Shield mark={settled && !local ? proof.ok ? 'check' : 'cross' : 'none'} />
-        {!done ? <b>Recomputing…</b> : local ? <b>Not published yet</b> : proof.ok === undefined ? <b>Verifying images…</b> : proof.ok ? <b>Unaltered<em>sha256:{shortHash(chain.root)}</em></b> : <b>VOID · {broken}</b>}
+        <Mark size={16} digest={chain?.root} />
+        {!done ? <b>Recomputing…</b> : local ? <b>Not published yet</b> : proof.ok === undefined ? <b>Verifying {kind}s…</b> : proof.ok ? <b>Unaltered<em>sha256:{shortHash(chain.root)}</em></b> : <b>VOID · {broken}</b>}
         <p>{!done ? 'Hashing every step in this browser with crypto.subtle.' : local ? 'The step chain is sealed in this tab. The link hash is minted by the server when you publish.'
           : proof.ok === undefined ? `The step hashes match. Downloading ${plural(bundle.assets.length, 'image')} to check each against its SHA-256.`
-          : proof.ok ? `This browser recomputed ${n} of ${n} step hashes and the root${images?.total ? ` and hashed ${plural(images.total, 'image')}` : ''}. They match the published chain and the hash in this link.`
+          : proof.ok ? `This browser recomputed ${n} of ${n} step hashes and the root${images?.total ? ` and hashed ${plural(images.total, kind)}` : ''}. They match the published chain and the hash in this link.`
           : chain.brokenAt >= 0 ? `${plural(n - chain.brokenAt, 'link')} and the root no longer match what was published.`
           : chain.linkMatches === false || !images ? 'What this page holds is not what the link was minted for.'
-          : images.unread ? `${plural(images.unread, 'image')} could not be downloaded, so this browser cannot confirm what was published. ${matched} of ${images.total} images match.`
-          : `${matched} of ${images.total} images match their SHA-256. The rest are not the bytes that were published.`}</p>
+          : images.unread ? `${plural(images.unread, kind)} could not be downloaded, so this browser cannot confirm what was published. ${matched} of ${images.total} ${kind}s match.`
+          : `${matched} of ${images.total} ${kind}s match their SHA-256. The rest are not the bytes that were published.`}</p>
       </div>
       <div className={`state ${report && report.total > 0 && report.verified === report.total ? 'git-ok' : report?.checks.some(c => c.status === 'mismatch' || c.status === 'missing') ? 'void' : ''}`}>
         <Branch />
@@ -157,11 +159,10 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
           })}
         </div>
         {proof.images === 'checking' && <div className="link imgs"><b>IMG</b><em>··</em><span>Verifying {plural(bundle.assets.length, 'image')}…</span></div>}
-        {images && images.total > 0 && <div className={`link imgs ${images.bad.length ? 'bad' : 'ok'}`}><b>IMG</b><em>{images.bad.length ? 'FAIL' : 'OK'}</em><span>{matched} of {images.total} images match{images.unread ? ` · ${images.unread} not downloaded` : ' their SHA-256'}</span></div>}
+        {images && images.total > 0 && <div className={`link imgs ${images.bad.length ? 'bad' : 'ok'}`}><b>IMG</b><em>{images.bad.length ? 'FAIL' : 'OK'}</em><span>{matched} of {images.total} {kind}s match{images.unread ? ` · ${images.unread} not downloaded` : ' their SHA-256'}</span></div>}
         <div className={`link root ${done ? (chain.linkMatches === false || chain.brokenAt >= 0 ? 'bad' : 'ok') : ''}`}><b>ROOT</b><em>{done ? (chain.linkMatches === false || chain.brokenAt >= 0 ? 'FAIL' : 'OK') : '··'}</em><span title={chain?.root}>{chain ? midHash(chain.root) : ''}</span></div>
-        {settled && <div key={`${proof.ok}${proof.tampered}`} className={`stamp ${local ? 'draft' : proof.ok ? '' : 'void'}`} role="status">{local ? <><b>Draft</b>not published</> : proof.ok ? <><b>Unaltered</b>SHA-256<br />{n} of {n} links</> : <><b>Void</b>{chain.brokenAt >= 0 ? `broken at ${sLabel(chain.brokenAt)}` : chain.linkMatches !== false && images?.unread ? <>image<br />unverified</> : 'hash mismatch'}</>}</div>}
       </div>
-      <p className={`verdict ${done && proof.ok === false ? 'bad' : ''}`}>{!done ? 'Recomputing in this browser…' : proof.ok === undefined ? 'The step hashes match. Checking images against their SHA-256…' : proof.ok === false ? `${broken}.${chain.brokenAt >= 0 ? ` ${plural(n - chain.brokenAt, 'link')} and the root no longer match.` : ''}` : `Recomputed in this browser with crypto.subtle. ${n} of ${n} links${local ? '' : ' and the root'} match.`}</p>
+      <p className={`verdict ${done && proof.ok === false ? 'bad' : ''}`}>{!done ? 'Recomputing in this browser…' : proof.ok === undefined ? `The step hashes match. Checking ${kind}s against their SHA-256…` : proof.ok === false ? `${broken}.${chain.brokenAt >= 0 ? ` ${plural(n - chain.brokenAt, 'link')} and the root no longer match.` : ''}` : `Recomputed in this browser with crypto.subtle. ${n} of ${n} links${local ? '' : ' and the root'} match.`}</p>
       <div className="row">
         <button className="btn solid" onClick={proof.recompute}>Recompute in browser</button>
         {proof.tampered === undefined ? <button className="btn" onClick={proof.tamper}>Tamper 1 char</button> : <button className="btn" onClick={proof.undo}>Undo edit</button>}
@@ -176,16 +177,25 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
   </>;
 }
 
-interface Props { proof: Proof; id: string | undefined; local: boolean; index: number; tab: Tab; onTab: (tab: Tab) => void; onCopy: (text: string, toast: string) => void; ref: React.Ref<HTMLElement> }
-export function Drawer({ proof, id, local, index, tab, onTab, onCopy, ref }: Props) {
-  return (
-    <aside className="drawer" ref={ref}>
-      <div className="tabs" role="tablist" aria-label="Details">{tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => onTab(key)}>{label}</button>)}</div>
+// WHY: on a phone the strip is wider than the screen, so the tab the drawer opens on can start half off its edge.
+const showTab = (tab: HTMLButtonElement | null): void => { tab?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); };
+interface Props { proof: Proof; id: string | undefined; local: boolean; index: number; call: number; tab: Tab; onTab: (tab: Tab) => void; onStep: (step: number) => void; onClose: () => void; onCopy: (text: string, toast: string) => void }
+export function Drawer({ proof, id, local, index, call, tab, onTab, onStep, onClose, onCopy }: Props) {
+  const bundle = proof.bundle;
+  return <>
+    <div className="veil" onClick={onClose} />
+    <aside className="drawer" role="dialog" aria-label="Inspector">
+      <div className="drawer-h">
+        <div className="tabs" role="tablist" aria-label="Details">{tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} ref={tab === key ? showTab : undefined} onClick={() => onTab(key)}>{label}</button>)}</div>
+        <button className="x" aria-label="Close inspector" onClick={onClose}><Cross /></button>
+      </div>
       <div className="panel">
-        {tab === 'changed' && <Changed bundle={proof.bundle} index={index} />}
-        {tab === 'agents' && <Suspense fallback={<p className="lead">Loading the playbook…</p>}><Agents bundle={proof.bundle} id={id} edited={proof.tampered !== undefined} onCopy={onCopy} /></Suspense>}
+        {tab === 'changed' && <Changed bundle={bundle} index={index} />}
+        {tab === 'tools' && <Waterfall step={bundle.steps[index]} index={index} call={call} />}
+        {tab === 'telemetry' && <Telemetry bundle={bundle} index={index} onStep={onStep} />}
+        {tab === 'agents' && <Suspense fallback={<p className="lead">Loading the playbook…</p>}><Agents bundle={bundle} id={id} edited={proof.tampered !== undefined} onCopy={onCopy} /></Suspense>}
         {tab === 'proof' && <ProofPane proof={proof} id={id} local={local} />}
       </div>
     </aside>
-  );
+  </>;
 }

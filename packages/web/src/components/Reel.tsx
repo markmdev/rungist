@@ -5,20 +5,20 @@ import { dur, sLabel } from '../lib/format.js';
 import { commandOf, failed, reelLabels, units } from '../lib/model.js';
 import type { ReelCall } from '../lib/model.js';
 import type { Player, Snapshot } from '../lib/player.js';
-import { Pause, Play } from './icons.js';
+import { Next, Pause, Play, Prev } from './icons.js';
 
-interface Props { bundle: RunGistBundle; calls: ReelCall[]; metric: 'time' | 'output' | 'none'; player: Player; now: Snapshot }
-export function Transport({ bundle, calls, metric, player, now }: Props) {
+interface Props { bundle: RunGistBundle; calls: ReelCall[]; player: Player; now: Snapshot }
+export function Transport({ bundle, calls, player, now }: Props) {
   const [tip, setTip] = useState<{ x: number; text: string }>();
   const dragging = useRef(false);
   const head = useCallback((el: HTMLDivElement | null) => {
     if (!el) return undefined;
-    const off = player.onFrame(x => { el.style.left = `${x * 100}%`; });
+    const off = player.onFrame((x, glide) => { el.classList.toggle('glide', glide); el.style.setProperty('--x', String(x)); });
     return () => { off(); };
   }, [player]);
   const lit = useCallback((el: HTMLDivElement | null) => {
     if (!el) return undefined;
-    const off = player.onFrame(x => { el.style.clipPath = `inset(0 ${100 - x * 100}% 0 0)`; });
+    const off = player.onFrame((x, glide) => { el.classList.toggle('glide', glide); el.style.clipPath = `inset(0 ${100 - x * 100}% 0 0)`; });
     return () => { off(); };
   }, [player]);
   const slots = useMemo(() => bundle.steps.flatMap((s, step) => s.tools.length ? calls.filter(c => c.step === step) : [undefined]), [bundle, calls]);
@@ -42,7 +42,7 @@ export function Transport({ bundle, calls, metric, player, now }: Props) {
   };
   const current = bundle.steps[now.step];
   return (
-    <div className="transport">
+    <footer className="transport" aria-label="Run timeline">
       <button className="play" aria-label={now.playing ? 'Pause' : 'Play'} onClick={() => player.toggle()}>{now.playing ? <Pause /> : <Play />}</button>
       <div className="reel" ref={track} role="slider" tabIndex={0} aria-label="Run timeline" aria-valuemin={1} aria-valuemax={bundle.steps.length} aria-valuenow={now.step + 1} aria-valuetext={`${sLabel(now.step)} ${current.title}`}
         onPointerDown={e => { dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); player.pause(); player.seek(at(e)); }}
@@ -51,17 +51,19 @@ export function Transport({ bundle, calls, metric, player, now }: Props) {
         <div className="marks">{starts.map((x, i) => <span key={i} className={`${i === now.step ? 'on' : labels[i].shown ? '' : 'quiet'} ${labels[i].flipped ? 'end' : ''}`} style={{ left: `${x * 100}%` }}>{sLabel(i)}</span>)}</div>
         <div className={`bars ${dense ? 'dense' : ''}`}>{bars}</div>
         <div className={`bars lit ${dense ? 'dense' : ''}`} ref={lit}>{bars}</div>
-        <div className="flags">{slots.map((c, i) => c?.flag ? <i key={i} className={c.flag === 'commit' ? 'c' : ''} style={{ left: `${(i + .5) / total * 100}%` }} /> : null)}</div>
+        <div className="flags">{slots.map((c, i) => c?.flag ? <i key={i} className={c.flag === 'commit' ? 'c' : ''} title={c.flag === 'commit' ? 'Commit' : 'Test run'} style={{ left: `${(i + .5) / total * 100}%` }} /> : null)}{starts.map((x, i) => bundle.steps[i].checkpoint?.asset ? <i key={`k${i}`} className={bundle.steps[i].checkpoint?.video ? 'k clip' : 'k'} title={bundle.steps[i].checkpoint?.video ? 'Video checkpoint' : 'Checkpoint'} style={{ left: `${x * 100}%` }} /> : null)}</div>
         <div className="head" ref={head} />
         {tip && <div className="tip" style={{ left: `${tip.x}%` }}>{tip.text}</div>}
       </div>
       <div className="ctl">
-        <span className="pos">{sLabel(now.step)} · {current.tools.length ? `call ${now.call + 1} of ${current.tools.length}` : 'no tool calls'}</span>
-        <span className="lg"><i className="c" />commit</span><span className="lg"><i />test run</span>
-        {metric !== 'none' && <span className="lg">bar height · {metric === 'time' ? 'tool time' : 'output size'}</span>}
+        <span className="pos">Step {now.step + 1} of {bundle.steps.length}</span>
+        <span className="hops">
+          <button aria-label="Previous step" disabled={now.step === 0} onClick={() => { player.pause(); player.nudge(-1); }}><Prev /></button>
+          <button aria-label="Next step" disabled={now.step === bundle.steps.length - 1} onClick={() => { player.pause(); player.nudge(1); }}><Next /></button>
+        </span>
         <span className="keys"><kbd>←</kbd><kbd>→</kbd> step <kbd>Space</kbd> play</span>
         <span className="sp">{[1, 2].map(speed => <button key={speed} aria-pressed={now.speed === speed} onClick={() => player.setSpeed(speed)}>{speed}×</button>)}</span>
       </div>
-    </div>
+    </footer>
   );
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { canonicalJson, computeRootHash, computeStepHashes, createRedactor, detectImageMeta, isOutsideWorkspace, makeTraceId, newReport, newStep, parseClaude, parseCodex, redactBundle, renderMarkdown, scanTextForSecrets, sha256, UNTRUSTED_HEADER, validateAssetBytes, validateBundle, verifyBundleProvenance } from '../dist/index.js';
+import { agentName, buildPrReceipt, cacheReadShare, canonicalJson, computeRootHash, computeStepHashes, createRedactor, describeLeaks, detectImageMeta, isNexusSession, measuredUsage, receiptRows, scanTraceForLeaks, unreportedUsage, isOutsideWorkspace, makeTraceId, matchPullRequest, newReport, newStep, parseClaude, parseCodex, parsePullRequestUrl, parseTraceUrl, PR_RECEIPT_TEMPLATE_PATH, prReceiptWorkflow, pullRequestCommitsApiUrl, RECEIPT_MARKER, redactBundle, redactionRuleLabel, renderMarkdown, renderPrComment, scanTextForSecrets, scrubFacts, sha256, traceFacts, UNTRUSTED_HEADER, validateAssetBytes, validateBundle, verifyBundleProvenance } from '../dist/index.js';
 
 const at = n => `2026-01-02T00:00:${String(n).padStart(2,'0')}.000Z`;
 const lines = rows => rows.map(row => JSON.stringify(row)).join('\n');
@@ -69,7 +69,7 @@ await test('workspace paths, relative traversal, CWD and exact/known-key redacti
   assert.equal(report.withheldOutputs, 1);
   assert.equal(redactor.text('R="$HOME/notes/today" ls ${HOME}/notes echo $HOME'), 'R="[OUTSIDE_WORKSPACE]" ls [OUTSIDE_WORKSPACE] echo [OUTSIDE_WORKSPACE]');
   const home = createRedactor({}, report);
-  assert.equal(home.text('/home/localname/a C:\\Users\\localname\\sub'), '~/a ~/sub');
+  assert.equal(home.text('/home/localname/a C:\\Users\\localname\\sub'), '[OUTSIDE_WORKSPACE] [OUTSIDE_WORKSPACE]');
   const samples = ['sk-testtesttest', 'sk-ant-testtesttest', 'fw_testtesttest', 'ghp_testtesttest', 'gho_testtesttest', 'github_pat_testtesttest', 'xoxb-testtesttest', 'AKIA0123456789ABCDXY', 'AIza' + 'a'.repeat(35), 'cfut_testtesttest', 'Bearer sometoken', 'eyJabc.token.signature', 'APP_API_KEY="sample words"', 'DATABASE_URL=postgres://example.test/db', '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----'];
   for (const sample of samples) {
     assert.equal(scanTextForSecrets(sample).ok, false, sample);
@@ -345,4 +345,198 @@ await test('Codex and Claude give scripts and polling readable titles, with clea
   assert.ok(clean.steps[1].title.length <= 56);
   step.commit.message = 'x'.repeat(60);
   assert.equal(redactBundle(b, { repoRoot: root }).steps[1].title, 'Commit: …');
+});
+
+const shaOf = n => String(n).repeat(40).slice(0, 40);
+const receiptBundle = async (extra = {}) => {
+  const steps = [newStep(at(1), 'prompt', 'Ask'), { ...newStep(at(2), 'milestone', 'Commit: add rollup'), index: 1 }, { ...newStep(at(3), 'milestone', 'Commit: fix tests'), index: 2 }];
+  steps[0].prompt = 'Add the rollup';
+  steps[1].commit = { sha: shaOf(1), message: 'add rollup | @octocat <img src=x>\n\nbody', committedAt: at(2) };
+  steps[1].changes = { source: 'git', files: [{ path: 'src/rollup.ts', status: 'added', additions: 40, deletions: 0 }, { path: 'README.md', status: 'modified', additions: 2, deletions: 1 }] };
+  steps[2].commit = { sha: shaOf(2), message: 'fix tests', committedAt: at(3) };
+  steps[2].changes = { source: 'git', files: [{ path: 'src/rollup.ts', status: 'modified', additions: 3, deletions: 2 }] };
+  const nexus = { agent: 'codex', provider: 'fireworks-ai', requestedModel: 'nexus/auto', startedAt: at(0), endedAt: at(9), rawSha256: 'a'.repeat(64), usage: { calls: 4, freshInputTokens: 250, cacheReadTokens: 750, outputTokens: 90, reasoningTokens: 5 } };
+  const b = { schemaVersion: 'rungist.v1', title: 'Rollup *run* [x](y) @team', summary: '', sessions: [nexus], steps, assets: [],
+    redaction: { ...newReport(), withheldOutputs: 2, replaced: [{ rule: 'api-token', count: 3 }, { rule: 'email-address', count: 1 }, { rule: 'literal', count: 2 }, { rule: 'outside-path', count: 4 }], dropped: [{ rule: 'reasoning', count: 6 }] },
+    provenance: { algorithm: 'sha256-chain-v1', stepHashes: [] }, ...extra };
+  b.provenance.stepHashes = await computeStepHashes(b.steps);
+  return b;
+};
+
+await test('trace facts split scrubbed values, count distinct commits and files, and total only Nexus sessions', async () => {
+  const b = await receiptBundle();
+  b.sessions.push({ ...b.sessions[0], provider: 'anthropic', requestedModel: 'claude-fable-5-2', usage: { calls: 1, freshInputTokens: 1000, cacheReadTokens: 0, outputTokens: 10, reasoningTokens: 0 } });
+  b.steps.push({ ...b.steps[2], index: 3 });
+  const facts = traceFacts(b);
+  assert.deepEqual(facts.scrub, { secrets: 3, identities: 3, paths: 4, withheldOutputs: 2, dropped: 6 });
+  assert.deepEqual(scrubFacts(newReport()), { secrets: 0, identities: 0, paths: 0, withheldOutputs: 0, dropped: 0 });
+  assert.deepEqual([facts.steps, facts.sessions, facts.commits, facts.files, facts.additions, facts.deletions], [4, 2, 2, 2, 48, 5]);
+  assert.deepEqual(facts.nexus, { sessions: 1, models: ['nexus/auto'], usage: b.sessions[0].usage, unreported: [] });
+  assert.equal(facts.usage.freshInputTokens, 1250);
+  assert.equal(cacheReadShare(facts.nexus.usage), '75.0%');
+  assert.equal(cacheReadShare({ freshInputTokens: 0, cacheReadTokens: 0 }), undefined);
+  assert.equal(isNexusSession({ provider: 'fireworks-ai', requestedModel: 'nexus/auto' }), true);
+  assert.equal(isNexusSession({ provider: 'openai', requestedModel: 'nexus/auto' }), true);
+  assert.equal(isNexusSession({ provider: 'fireworks-ai', requestedModel: 'accounts/fireworks/models/direct' }), false);
+  assert.equal(isNexusSession({ provider: 'fireworks', requestedModel: 'nexus-auto' }), false);
+  assert.equal(isNexusSession({ provider: 'fireworks-ai', requestedModel: 'unknown', reportedModels: ['nexus/auto'] }), true);
+  assert.equal(isNexusSession({ provider: 'fireworks-ai', requestedModel: 'unknown', reportedModels: ['nexus/auto', 'other'] }), false);
+  b.sessions = [b.sessions[1]];
+  assert.equal(traceFacts(b).nexus, undefined);
+  assert.equal(redactionRuleLabel('api-token'), 'API tokens'); assert.equal(redactionRuleLabel('new-rule'), 'new-rule');
+});
+
+await test('pull request URLs parse strictly and commits match the run by full SHA', async () => {
+  assert.deepEqual(parsePullRequestUrl(' https://github.com/markmdev/rungist/pull/3/files?w=1 '), { owner: 'markmdev', repo: 'rungist', number: 3 });
+  for (const bad of ['http://github.com/a/b/pull/1', 'https://github.com.evil.test/a/b/pull/1', 'https://github.com/a/b/pull/0', 'https://github.com/a/b/issues/1', 'https://github.com/a/../pull/1', 'https://github.com/a/b/pull/1x', 'https://user@github.com/a/b/pull/1', 'javascript:alert(1)']) assert.equal(parsePullRequestUrl(bad), undefined, bad);
+  const pr = parsePullRequestUrl('https://github.com/acme/app/pull/12');
+  assert.equal(pullRequestCommitsApiUrl(pr), 'https://api.github.com/repos/acme/app/pulls/12/commits?per_page=100');
+  const b = await receiptBundle();
+  const listed = [{ sha: shaOf(2), commit: { message: 'fix tests\n\nmore' } }, { sha: shaOf(7), commit: { message: 'by hand' } }];
+  const match = matchPullRequest(b, pr, listed);
+  assert.deepEqual(match, { pr, commits: [{ sha: shaOf(2), subject: 'fix tests', step: 2 }, { sha: shaOf(7), subject: 'by hand' }], matched: 1, traceOnly: 1, truncated: false });
+  assert.equal(matchPullRequest(b, pr, { message: 'Not Found' }), undefined);
+  assert.equal(matchPullRequest(b, pr, [{ sha: 'abc1234' }]), undefined);
+  assert.equal(matchPullRequest(b, pr, Array.from({ length: 100 }, (_, i) => ({ sha: String(i).padStart(40, '0') }))).truncated, true);
+  assert.deepEqual(matchPullRequest(b, pr, []), { pr, commits: [], matched: 0, traceOnly: 2, truncated: false });
+});
+
+await test('the PR receipt states the seal it recomputed, escapes untrusted text and links only a matching run', async () => {
+  const b = await receiptBundle(), root = await computeRootHash(b), url = `https://rungist.example.test/t/${makeTraceId(b.title, root)}`;
+  const pr = parsePullRequestUrl('https://github.com/acme/app/pull/12');
+  const md = await renderPrComment(b, { url: `${url}.json`, github: { verified: 2, total: 2 }, pullRequest: matchPullRequest(b, pr, [{ sha: shaOf(2), commit: { message: 'fix @everyone' } }, { sha: shaOf(7), commit: { message: 'by hand' } }]) });
+  assert.ok(md.startsWith(`${RECEIPT_MARKER}\n### RunGist receipt · Unaltered\n`));
+  assert.ok(md.includes(`| Hash chain | Unaltered. 3 of 3 step hashes recompute and the root matches the link. \`sha256:${root}\` |`));
+  assert.ok(md.includes('| Pull request | 1 of 2 commits in acme/app#12 are recorded in this run · 1 run commit not in the pull request |'));
+  assert.ok(md.includes('| Commits | 2 recorded · 2 of 2 found on GitHub with the same committer time |'));
+  assert.ok(md.includes('| Scrubbed before publish | 3 secrets · 3 emails and publisher values · 4 paths rewritten · 2 outside-workspace outputs withheld · 6 private records dropped |'));
+  assert.ok(md.includes('| Fireworks Nexus | 75.0% of input tokens were cache reads · 750 cache read · 250 fresh input · 90 output · requested nexus/auto |'));
+  assert.ok(md.includes('| Files touched | 2 files · +45 −3 |'));
+  assert.ok(md.includes(`**[Replay Agent Run](${url})** · [JSON](${url}.json) · [Agent playbook](${url}.md)`));
+  assert.ok(md.includes('| 2 | `1111111` | add rollup \\| &#64;octocat \\<img src=x\\> |'));
+  assert.ok(md.includes('| `2222222` | fix &#64;everyone | Yes, step 3 |')); assert.ok(md.includes('| `7777777` | by hand | No |'));
+  assert.ok(md.includes('| + | src/rollup.ts | +43 −2 |'));
+  assert.ok(md.includes('**Rollup \\*run\\* \\[x\\]\\(y\\) &#64;team**'));
+  assert.doesNotMatch(md, /@octocat|@team|@everyone|(?<!\\)<img|\]\(y\)/);
+  assert.equal((md.match(/<details>/g) ?? []).length, (md.match(/<\/details>/g) ?? []).length);
+  assert.equal(md, await renderPrComment(b, { url, github: { verified: 2, total: 2 }, pullRequest: matchPullRequest(b, pr, [{ sha: shaOf(2), commit: { message: 'fix @everyone' } }, { sha: shaOf(7), commit: { message: 'by hand' } }]) }));
+
+  const local = await renderPrComment(b);
+  assert.ok(local.includes('| Hash chain | Unaltered. 3 of 3 step hashes recompute. `sha256:'));
+  assert.doesNotMatch(local, /Replay Agent Run|Pull request|found on GitHub|\]\(http/);
+
+  const edited = structuredClone(b); edited.steps[1].title = 'Commit: add rollups';
+  const tampered = await renderPrComment(edited, { url });
+  assert.ok(tampered.includes('### RunGist receipt · VOID')); assert.ok(tampered.includes('VOID. The record does not hash to the ID in its link.'));
+  assert.doesNotMatch(tampered, /Replay Agent Run|Unaltered/);
+  assert.match(await renderPrComment(edited), /VOID\. The step hashes do not recompute/);
+  for (const wrong of ['https://rungist.example.test/t/other-0000000000000000', 'javascript:alert(1)', 'http://rungist.example.test/t/x', `https://u:p@rungist.example.test/t/${makeTraceId(b.title, root)}`]) {
+    const receipt = await buildPrReceipt(b, { url: wrong });
+    assert.deepEqual([receipt.seal.ok, receipt.seal.linkMatches, receipt.url], [false, false, undefined]);
+  }
+  const plain = await receiptBundle({ sessions: [{ ...b.sessions[0], provider: 'anthropic', requestedModel: 'claude-fable-5-2', agent: 'claude-code' }], redaction: newReport() });
+  const other = await renderPrComment(plain);
+  assert.ok(other.includes('| Tokens | 750 cache read · 250 fresh input · 90 output |')); assert.ok(other.includes('Claude Code on claude-fable-5-2'));
+  assert.ok(other.includes('| Scrubbed before publish | Nothing matched a scrubbing rule |')); assert.doesNotMatch(other, /Fireworks|What was scrubbed/);
+});
+
+await test('trace URLs accept only HTTPS or loopback origins and a well-formed ID', () => {
+  const id = `demo-${'a'.repeat(16)}`;
+  assert.deepEqual(parseTraceUrl(`https://rungist.example.test/t/${id}.md`), { origin: 'https://rungist.example.test', id });
+  assert.deepEqual(parseTraceUrl(`http://127.0.0.1:8793/t/${id}/`), { origin: 'http://127.0.0.1:8793', id });
+  for (const bad of [`http://rungist.example.test/t/${id}`, `https://rungist.example.test/x/${id}`, 'https://rungist.example.test/t/short', 'not a url', `https://a:b@rungist.example.test/t/${id}`]) assert.equal(parseTraceUrl(bad), undefined, bad);
+});
+
+await test('the committed PR workflow is the generated template and never interpolates PR text into a script', async () => {
+  const committed = await readFile(new URL(`../../../${PR_RECEIPT_TEMPLATE_PATH}`, import.meta.url), 'utf8');
+  assert.equal(committed, prReceiptWorkflow('https://your-worker.example'));
+  const custom = prReceiptWorkflow('https://traces.example.test');
+  assert.ok(custom.includes('  RUNGIST_ENDPOINT: https://traces.example.test\n')); assert.ok(custom.includes(`startswith("${RECEIPT_MARKER}")`));
+  const scripts = custom.split('\n').filter(line => !/^\s+(?:[A-Z_]+|group|if): /.test(line)).join('\n');
+  assert.doesNotMatch(scripts, /\$\{\{/);
+  assert.match(custom, /pull-requests: write/); assert.match(custom, /rungist pr-comment "\$TRACE_URL" --github --pr "\$PR_URL" --out receipt\.md/);
+});
+
+await test('a board key is treated as a secret wherever it appears', () => {
+  const key = ['rgb', 'f'.repeat(64)].join('_');
+  assert.deepEqual(scanTextForSecrets(`X-Board-Token: ${key}`), { ok: false, rule: 'api-token' });
+  const report = newReport(), redactor = createRedactor({}, report);
+  assert.equal(redactor.text(`key ${key} end`), 'key [REDACTED] end');
+});
+
+await test('Markdown says when the publisher edited a prompt, and only then', async () => {
+  const b = await receiptBundle();
+  assert.match(renderMarkdown(b), /\| Prompt: Add the rollup \|/);
+  b.steps[0].promptEdited = true;
+  const md = renderMarkdown(b);
+  assert.match(md, /\| Prompt \\\[Edited by publisher\\\]: Add the rollup \|/);
+  assert.equal(md.split('Edited by publisher').length, 2);
+});
+
+await test('the schema admits all five agents and their optional recording fields, and still reads a plain v1 record', async () => {
+  const plain = await receiptBundle();
+  assert.equal((await validateBundle(structuredClone(plain))).ok, true);
+  const names = { codex: 'Codex', 'claude-code': 'Claude Code', aider: 'Aider', gemini: 'Gemini CLI', 'generic-jsonl': 'Chat completions log' };
+  for (const [agent, name] of Object.entries(names)) {
+    const b = await receiptBundle();
+    b.sessions[0] = { ...b.sessions[0], agent, unreportedUsage: ['calls', 'cacheReadTokens'], inputTokens: 1000, reportedModels: ['nexus/auto'], routedModels: ['backend-a'], timeSource: 'local-clock' };
+    assert.equal((await validateBundle(b)).ok, true, agent);
+    assert.equal(agentName(agent), name);
+  }
+  for (const patch of [{ agent: 'cursor' }, { unreportedUsage: ['tokens'] }, { inputTokens: -1 }, { reportedModels: [''] }, { routedModels: 'backend-a' }, { timeSource: 'guess' }, { savedDollars: 4 }]) {
+    const b = await receiptBundle();
+    b.sessions[0] = { ...b.sessions[0], ...patch };
+    assert.deepEqual(await validateBundle(b), { ok: false, error: 'INVALID_SCHEMA' }, JSON.stringify(patch));
+  }
+});
+
+await test('a diff is scrubbed as code: source text survives, and a key, an address or URL credentials in it do not', async () => {
+  const code = ['@@ -1,3 +1,6 @@', '+const tag = /^\\[[^\\]]+\\]\\/[a-z]+$/;', '+const url = new URL(`/t/${id}.json`, origin);', '+const token = request.headers.get("X-Token");',
+    '+  "integrity": "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp7C4nI0gsmExaedaYLNO44eT4A"', '+return <Tiers plans={3} />;'].join('\n');
+  const b = await receiptBundle();
+  b.steps[1].changes.files[0].diff = code;
+  b.steps[2].changes.files[0].diff = ['@@ -1 +1,3 @@', '+const owner = "quiet.person@corp.example";', '+const db = "postgres://admin:hunter2pass@db.internal/app";', `+const key = "${['fw', 'DEMO0not0a0real0key0k9Qd'].join('_')}";`].join('\n');
+  const clean = redactBundle(b, {});
+  assert.equal(clean.steps[1].changes.files[0].diff, code);
+  assert.doesNotMatch(clean.steps[2].changes.files[0].diff, /quiet\.person|hunter2pass|fw_DEMO/);
+  assert.match(clean.steps[2].changes.files[0].diff, /^\+const owner = "\[REDACTED\]";$/m);
+  assert.deepEqual(scanTraceForLeaks(clean), []);
+  const found = scanTraceForLeaks(b);
+  assert.deepEqual([...new Set(found.map(f => f.location))], ['$.steps[2].changes.files[0].diff']);
+  assert.deepEqual(found.map(f => f.category).sort(), ['credential', 'email', 'url-credentials']);
+  assert.match(describeLeaks(found), /^3 unscrubbed values: /);
+  assert.doesNotMatch(describeLeaks(found), /quiet|hunter2|DEMO/);
+});
+
+await test('the publisher scrubber keeps an opening quote, matches a short value as a whole word, and reads markup and sed as text', () => {
+  const report = newReport(), r = createRedactor({ repoRoot: root, literalValues: ['ada', 'longer-value'] }, report);
+  assert.equal(r.text("printf '%s' 'grace@navy.example and more'"), "printf '%s' '[REDACTED] and more'");
+  assert.equal(r.text('`grace@navy.example`'), '`[REDACTED]`');
+  assert.equal(r.text('4821+octo@users.noreply.github.com'), '[REDACTED]');
+  assert.equal(r.text("git clone 'git@github.com:octocat/demo.git'"), "git clone 'git@github.com:octocat/demo.git'");
+  assert.equal(r.text('ada wrote adapter.ts and metadata for xlonger-valuex'), '[REDACTED] wrote adapter.ts and metadata for x[REDACTED]x');
+  const markup = 'return <Tiers plans={3} />; // closes </small></p>';
+  assert.equal(r.text(markup), markup);
+  const kept = { name: 'exec', category: 'shell', input: "sed -i '' 's/plans=/tiers=/' src/Pricing.tsx", output: markup };
+  assert.deepEqual(r.tool(kept), kept);
+  assert.equal(r.tool({ ...kept, input: "sed -i '' 's/a=/b/' /srv/private/notes.md" }).withheld, 'outside-workspace');
+  assert.equal(r.tool({ ...kept, output: 'see /srv/private/notes.md' }).withheld, 'outside-workspace');
+});
+
+await test('a count a log left out is unknown: it is never summed as zero and never yields a cache share', async () => {
+  const whole = { usage: { calls: 2, freshInputTokens: 100, cacheReadTokens: 300, outputTokens: 10, reasoningTokens: 1 } };
+  assert.deepEqual(measuredUsage([whole, whole]), { calls: 4, freshInputTokens: 200, cacheReadTokens: 600, outputTokens: 20, reasoningTokens: 2 });
+  assert.deepEqual(unreportedUsage([whole]), []);
+  const noSplit = { usage: { calls: 1, freshInputTokens: 0, cacheReadTokens: 300, outputTokens: 10, reasoningTokens: 0 }, unreportedUsage: ['freshInputTokens'], inputTokens: 1200 };
+  assert.deepEqual(measuredUsage([whole, noSplit]), { calls: 3, freshInputTokens: 1000, cacheReadTokens: 600, outputTokens: 20, reasoningTokens: 1 });
+  assert.deepEqual(unreportedUsage([whole, noSplit]), []);
+  const partial = { usage: { calls: 0, freshInputTokens: 0, cacheReadTokens: 850, outputTokens: 64, reasoningTokens: 0 }, unreportedUsage: ['calls', 'freshInputTokens', 'cacheReadTokens'] };
+  assert.deepEqual(unreportedUsage([whole, partial]), ['calls', 'freshInputTokens', 'cacheReadTokens']);
+  const total = measuredUsage([whole, partial]);
+  assert.deepEqual(total, { calls: 0, freshInputTokens: 0, cacheReadTokens: 0, outputTokens: 74, reasoningTokens: 1 });
+  assert.equal(cacheReadShare(total), undefined);
+  const b = await receiptBundle();
+  b.sessions[0] = { ...b.sessions[0], ...partial };
+  const receipt = await buildPrReceipt(b);
+  assert.equal(receiptRows(receipt).find(row => row.check === 'Fireworks Nexus').result, 'not recorded cache read · not recorded fresh input · 64 output · requested nexus/auto');
 });

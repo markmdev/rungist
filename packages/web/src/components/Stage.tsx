@@ -1,96 +1,90 @@
 import { useState } from 'react';
 import type { RunGistBundle, RunStep } from '@rungist/core';
 import { clipWords, dur, num, plural, sLabel, share, short } from '../lib/format.js';
-import { agentName, assetUrl, commandOf, failed, inputTokens, priorShot, promptOwner, recovered, runMs, safeRepoUrl, sourceLabel, stepMs, sumUsage } from '../lib/model.js';
+import { agentName, assetUrl, clipUrl, commandOf, failed, inputTokens, priorShot, promptOwner, measuredUsage, recovered, resultOf, runMs, safeRepoUrl, stepMs, unreportedUsage } from '../lib/model.js';
 import type { ReelCall } from '../lib/model.js';
 import type { Player, Snapshot } from '../lib/player.js';
 import { scrollIntoBox } from '../lib/scroll.js';
-import { Diff, Inline, Prose } from './Code.js';
+import { Inline, Prose } from './Code.js';
+import { compaction } from '../lib/compaction.js';
+import { Clip } from './Clip.js';
 import { Compare } from './Compare.js';
+import { CompactionRail } from './Compaction.js';
 import { Split } from './icons.js';
 import { NexusCard } from './Nexus.js';
 import { Transport } from './Reel.js';
 
-export type Mode = 'evolution' | 'waterfall' | 'telemetry';
-const modes: [Mode, string][] = [['evolution', 'Evolution'], ['waterfall', 'Tool Waterfall'], ['telemetry', 'Telemetry']];
 const glyph: Record<string, string> = { shell: '›', file: '✎', search: '⌕', web: '↗', image: '◩', mcp: '◇', other: '·' };
 const capturedBy = { agent: 'captured by the agent', 'rungist-checkpoint': 'rungist checkpoint', backfill: 'rendered later from the commit' } as const;
 
-function Prompt({ bundle, step }: { bundle: RunGistBundle; step: number }) {
+function Prompt({ bundle, step, nexus, onTelemetry }: { bundle: RunGistBundle; step: number; nexus: string | undefined; onTelemetry: () => void }) {
   const [open, setOpen] = useState(false);
   const owner = promptOwner(bundle.steps, step), total = bundle.steps.filter(s => s.prompt !== undefined).length;
-  if (owner < 0) return <div className="prompt"><div className="eyebrow"><span>Prompt</span></div><p className="none">No prompt is recorded before this step.</p></div>;
+  const chip = nexus && <button className="nx-chip" title="Open telemetry for this run’s Fireworks Nexus sessions" onClick={onTelemetry}>{nexus}</button>;
+  if (owner < 0) return <div className="prompt"><div className="eyebrow"><span>Prompt</span>{chip}</div><p className="none">No prompt is recorded before this step.</p></div>;
   const source = bundle.steps[owner], text = source.prompt ?? '', nth = bundle.steps.slice(0, owner + 1).filter(s => s.prompt !== undefined).length;
   const first = text.split('\n').find(line => line.trim()) ?? '';
   return (
     <div className={`prompt ${open ? 'open' : ''}`}>
       <div className="eyebrow">
-        <span>Prompt {nth} of {total}{owner === step ? '' : ` · still steering since ${sLabel(owner)}`}</span>
-        {source.promptEdited && <span className="edited">edited by the publisher</span>}
-        {text.length > first.length + 1 || first.length > 180 ? <button onClick={() => setOpen(!open)}>{open ? 'Show less' : `Show all ${num(text.length)} characters`}</button> : null}
+        <span>Prompt{total > 1 ? ` ${nth} of ${total}` : ''}{source.promptEdited ? ' · edited by the publisher' : ''}</span>
+        {text.length > first.length + 1 || first.length > 180 ? <button onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Show all'}</button> : null}
+        {chip}
       </div>
       <p>{open ? text : <Inline text={first} />}</p>
     </div>
   );
 }
 
-function Chips({ bundle, step }: { bundle: RunGistBundle; step: RunStep }) {
-  const repo = safeRepoUrl(bundle.sessions[step.session]?.repo?.url), tests = step.checkpoint?.tests;
-  const sha = step.commit?.sha.slice(0, 7);
-  return <>
-    {sha && (repo ? <a className="chip" href={`${repo.replace(/\.git$/, '')}/commit/${step.commit!.sha}`} target="_blank" rel="noopener noreferrer">commit {sha}</a> : <span className="chip">commit {sha}</span>)}
-    {tests && <span className={`chip ${tests.status}`} title={tests.summary}>{tests.summary.trim() ? clipWords(tests.summary.trim(), 48) : `tests ${tests.status}`}</span>}
-  </>;
-}
-
-function Evolution({ bundle, index, compare, onCompare }: { bundle: RunGistBundle; index: number; compare: boolean; onCompare: (on: boolean) => void }) {
-  const step = bundle.steps[index], shot = step.checkpoint?.asset;
-  const [picked, setPicked] = useState({ step: index, file: 0 });
-  const pick = picked.step === index ? picked.file : 0, setPick = (file: number) => setPicked({ step: index, file });
+function Visual({ bundle, id, index, compare }: { bundle: RunGistBundle; id: string | undefined; index: number; compare: boolean }) {
+  const step = bundle.steps[index], shot = step.checkpoint?.asset, video = step.checkpoint?.video;
   if (shot) {
     const meta = bundle.assets.find(a => a.sha256 === shot), ratio = Math.min(2.4, Math.max(1.25, meta ? meta.width / meta.height : 1.6));
-    const before = priorShot(bundle.steps, index), caption = step.checkpoint?.caption?.trim() || step.title;
-    return <>
+    const before = priorShot(bundle.steps, index), caption = step.checkpoint?.caption?.trim() || step.title, clip = video && bundle.assets.find(a => a.sha256 === video);
+    return (
       <div className="shot">
         {compare && before >= 0
           ? <Compare ratio={ratio} before={{ step: before, src: assetUrl(bundle.steps[before].checkpoint!.asset!) }} after={{ step: index, src: assetUrl(shot), alt: caption }} />
-          : <div className="frame" style={{ '--ar': ratio }}><img key={shot} src={assetUrl(shot)} alt={caption} /></div>}
+          : <div className="frame" style={{ '--ar': ratio }}>{clip && id
+            ? <Clip key={clip.sha256} src={clipUrl(id, clip.sha256)} poster={assetUrl(shot)} label={caption} durationMs={clip.durationMs} auto />
+            : <img key={shot} src={assetUrl(shot)} alt={caption} />}</div>}
       </div>
-      <div className="cap">
-        <span className="txt" title={caption}>{caption}</span>
-        <span className="chip">{capturedBy[step.checkpoint!.capturedBy]}</span>
-        <Chips bundle={bundle} step={step} />
-        {before >= 0 && <button className="hold" aria-pressed={compare} onClick={() => onCompare(!compare)}><Split />{compare ? 'Hide compare' : `Compare with ${sLabel(before)}`}</button>}
-      </div>
-    </>;
+    );
   }
-  const files = step.changes?.files ?? [], withDiff = files.filter(f => f.diff), shown = withDiff[Math.min(pick, withDiff.length - 1)];
-  if (shown) return <>
-    <div className="codeview">
-      <div className="cv-side">
-        <h5>Changed in {sLabel(index)} · {plural(files.length, 'file')}</h5>
-        {files.map(f => {
-          const at = withDiff.indexOf(f), mark = <em className={`st ${f.status[0]}`}>{f.status === 'added' ? '+' : f.status === 'deleted' ? '−' : '~'}</em>;
-          const body = <>{mark}<span><bdi>{f.path}</bdi></span>{f.additions > 0 && <i>+{f.additions}</i>}</>;
-          return at >= 0 ? <button key={f.path} className={`frow ${f === shown ? 'on' : ''}`} title={f.path} onClick={() => setPick(at)}>{body}</button> : <div key={f.path} className="frow" title={`${f.path} · diff not included`}>{body}</div>;
-        })}
-      </div>
-      <Diff diff={shown.diff!} />
-    </div>
-    <div className="cap"><span className="txt">No screenshot at this step. Showing what changed: <span className="mono">{shown.path}</span></span><span className="chip" title={sourceLabel[step.changes!.source]}>source · {step.changes!.source}</span><Chips bundle={bundle} step={step} /></div>
-  </>;
-  const said = step.messages.find(m => m.trim()) ?? step.checkpoint?.caption ?? step.commit?.message ?? step.prompt;
-  return <>
-    <div className="codeview solo"><div className="story">
-      {said && <p><Prose text={clipWords(said, 700)} /></p>}
-      <ol>{step.tools.slice(0, 12).map((call, k) => <li key={k} className={failed(call) ? 'err' : ''}><i>{k + 1}</i><span>{commandOf(call)}</span></li>)}</ol>
+  const said = step.messages.find(m => m.trim()) ?? step.checkpoint?.caption ?? step.commit?.message;
+  return (
+    <div className="storybox"><div className="story">
+      {said && <p><Prose text={clipWords(said, 420)} /></p>}
+      {!said && <p className="none">{step.tools.length ? 'The agent worked here without leaving a note. Its actions are folded into the line below.' : 'This step is a prompt with no tool calls.'}</p>}
     </div></div>
-    <div className="cap"><span className="txt">No screenshot and no recorded diff at this step. {step.tools.length ? 'Showing its tool calls.' : 'Showing what the log holds.'}</span><Chips bundle={bundle} step={step} /></div>
-  </>;
+  );
+}
+
+function Summary({ bundle, index, compare, onCompare, onInspect }: { bundle: RunGistBundle; index: number; compare: boolean; onCompare: (on: boolean) => void; onInspect: () => void }) {
+  const step = bundle.steps[index], repo = safeRepoUrl(bundle.sessions[step.session]?.repo?.url), sha = step.commit?.sha.slice(0, 7);
+  const before = step.checkpoint?.asset ? priorShot(bundle.steps, index) : -1, tests = step.checkpoint?.tests, work = compaction([step], bundle.assets);
+  const facts: React.ReactNode[] = [];
+  if (!step.changes && !bundle.sessions[step.session]?.timeSource && stepMs(step) >= 1000) facts.push(dur(stepMs(step)));
+  if (sha) facts.push(repo ? <a href={`${repo.replace(/\.git$/, '')}/commit/${step.commit!.sha}`} target="_blank" rel="noopener noreferrer">commit {sha}</a> : `commit ${sha}`);
+  if (tests) facts.push(<span className={tests.status} title={tests.summary}>tests {tests.status}</span>);
+  if (step.checkpoint?.asset && step.checkpoint.capturedBy !== 'agent') facts.push(step.checkpoint.video && step.checkpoint.capturedBy === 'backfill' ? 'clip encoded later from the commit' : `${step.checkpoint.video ? 'clip' : 'screenshot'} ${capturedBy[step.checkpoint.capturedBy]}`);
+  return (
+    <div className="sum">
+      <CompactionRail key={index} work={work} variant="stage" />
+      <div className="sum-t">
+        <h2 title={step.title}><em>{sLabel(index)}</em>{clipWords(step.title, 88)}</h2>
+        {facts.length > 0 && <p>{facts.map((fact, k) => <span key={k}>{fact}</span>)}</p>}
+      </div>
+      <div className="sum-a">
+        {before >= 0 && <button className="btn" aria-pressed={compare} onClick={() => onCompare(!compare)}><Split />{compare ? 'Hide compare' : `Compare with ${sLabel(before)}`}</button>}
+        <button className="btn" onClick={onInspect}>Inspect Diff &amp; Tools</button>
+      </div>
+    </div>
+  );
 }
 
 const followCall = (row: HTMLButtonElement | null): void => { if (row) scrollIntoBox(row, row.parentElement?.parentElement, { top: 80, left: 0 }, 30); };
-function Waterfall({ step, index, call }: { step: RunStep; index: number; call: number }) {
+export function Waterfall({ step, index, call }: { step: RunStep; index: number; call: number }) {
   const [opened, setOpened] = useState<{ step: number; call: number }>();
   const open = opened?.step === index ? opened.call : undefined, setOpen = (k: number | undefined) => setOpened(k === undefined ? undefined : { step: index, call: k });
   const span = Math.max(1, step.tools.reduce((ms, t) => ms + (t.durationMs ?? 0), 0)), timed = step.tools.some(t => t.durationMs !== undefined);
@@ -119,21 +113,27 @@ function Waterfall({ step, index, call }: { step: RunStep; index: number; call: 
   );
 }
 
-function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; index: number; onStep: (step: number) => void }) {
-  const run = sumUsage(bundle.sessions.map(s => s.usage)), here = bundle.steps[index].usage, fails = recovered(bundle);
+export function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; index: number; onStep: (step: number) => void }) {
+  const run = measuredUsage(bundle.sessions), missing = unreportedUsage(bundle.sessions), here = bundle.steps[index].usage, fails = recovered(bundle), unknown = bundle.sessions[bundle.steps[index].session]?.unreportedUsage ?? [];
+  const total = (key: keyof typeof run, format: (n: number) => string = short): string => missing.includes(key) ? '—' : format(run[key]);
+  // WHY: a log can record its cache reads without the input total, so the count is known while the share is not.
+  const cacheKnown = !bundle.sessions.some(s => s.unreportedUsage?.includes('cacheReadTokens')), timed = !bundle.sessions.some(s => s.timeSource);
   const max = Math.max(1, ...bundle.steps.map(s => inputTokens(s.usage) + s.usage.outputTokens)), h = (n: number) => `${n / max * 100}%`;
+  // WHY: a zero from a log that left this count out of some records is not a measurement, so the tooltip says it is unknown.
+  const lost = bundle.sessions.map(s => unreportedUsage([s]));
+  const said = (s: RunStep, key: 'freshInputTokens' | 'cacheReadTokens' | 'outputTokens') => s.usage[key] === 0 && lost[s.session]?.includes(key) ? '—' : short(s.usage[key]);
   return (
     <div className="tele">
       <NexusCard bundle={bundle} />
       <div className="tiles">
-        <div className="tile"><small>Fresh input</small><b>{short(run.freshInputTokens)}</b><span>{sLabel(index)} · {short(here.freshInputTokens)}</span></div>
-        <div className="tile"><small>Cache read</small><b>{short(run.cacheReadTokens)}</b><span>{share(run.cacheReadTokens, inputTokens(run))} cached</span></div>
-        <div className="tile"><small>Output</small><b>{short(run.outputTokens)}</b><span>{sLabel(index)} · {short(here.outputTokens)}</span></div>
-        <div className="tile"><small>Model calls</small><b>{num(run.calls)}</b><span>{dur(runMs(bundle))} in {plural(bundle.sessions.length, 'session')}</span></div>
+        <div className="tile"><small>Fresh input</small><b>{total('freshInputTokens')}</b><span>{sLabel(index)} · {unknown.includes('freshInputTokens') ? '—' : short(here.freshInputTokens)}</span></div>
+        <div className="tile"><small>Cache read</small><b>{cacheKnown ? short(bundle.sessions.reduce((n, s) => n + s.usage.cacheReadTokens, 0)) : '—'}</b><span>{!missing.includes('cacheReadTokens') ? `${share(run.cacheReadTokens, inputTokens(run))} cached` : cacheKnown ? 'share unknown: input total not recorded' : 'not recorded by this log'}</span></div>
+        <div className="tile"><small>Output</small><b>{total('outputTokens')}</b><span>{sLabel(index)} · {unknown.includes('outputTokens') ? '—' : short(here.outputTokens)}</span></div>
+        <div className="tile"><small>Model calls</small><b>{total('calls', num)}</b><span>{timed ? `${dur(runMs(bundle))} in ` : ''}{plural(bundle.sessions.length, 'session')}</span></div>
       </div>
       <div className={`chart ${bundle.steps.length > 24 ? 'dense' : ''}`}>
-        <div className="chart-h"><span><b>Tokens per step</b> · whole run {short(inputTokens(run) + run.outputTokens)}</span><span><span className="key"><i className="fr" />fresh input</span><span className="key"><i className="ca" />cache read</span><span className="key"><i className="ou" />output</span></span></div>
-        <div className="cols">{bundle.steps.map((s, k) => <div key={k} className={`col ${k === index ? 'on' : ''}`} title={`${sLabel(k)} · ${short(s.usage.freshInputTokens)} fresh · ${short(s.usage.cacheReadTokens)} cached · ${short(s.usage.outputTokens)} out`}><i className="ou" style={{ height: h(s.usage.outputTokens) }} /><i className="fr" style={{ height: h(s.usage.freshInputTokens) }} /><i className="ca" style={{ height: h(s.usage.cacheReadTokens) }} /></div>)}</div>
+        <div className="chart-h"><span><b>Tokens per step</b>{missing.length ? '' : ` · whole run ${short(inputTokens(run) + run.outputTokens)}`}</span><span><span className="key"><i className="fr" />fresh input</span><span className="key"><i className="ca" />cache read</span><span className="key"><i className="ou" />output</span></span></div>
+        <div className="cols">{bundle.steps.map((s, k) => <div key={k} className={`col ${k === index ? 'on' : ''}`} title={`${sLabel(k)} · ${said(s, 'freshInputTokens')} fresh · ${said(s, 'cacheReadTokens')} cached · ${said(s, 'outputTokens')} out`}><i className="ou" style={{ height: h(s.usage.outputTokens) }} /><i className="fr" style={{ height: h(s.usage.freshInputTokens) }} /><i className="ca" style={{ height: h(s.usage.cacheReadTokens) }} /></div>)}</div>
         <div className="col-l">{bundle.steps.map((_, k) => <span key={k} className={k === index ? 'on' : ''}>{sLabel(k)}</span>)}</div>
       </div>
       <div className="card">
@@ -142,12 +142,14 @@ function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; index: nu
           <div className="srow" key={k}>
             <i>{k + 1}</i>
             <span><b>{agentName(s.agent)}</b> · {s.provider}</span>
-            <span className="mono wide" title="The model the session asked for">{s.requestedModel}{s.backends !== undefined ? ` · ${plural(s.backends, 'backend')}` : ''}</span>
+            <span className="mono wide" title="The model the session asked for">{s.requestedModel}{s.backends !== undefined ? ` · ${plural(s.backends, 'backend')}` : ''}{s.routedModels?.length ? ` · backend ${s.routedModels.join(', ')}` : ''}</span>
             <span className="mono wide">{s.repo ? `from ${s.repo.startCommit.slice(0, 7)}` : 'no repo recorded'}</span>
-            <span className="r">{dur(Math.max(0, Date.parse(s.endedAt) - Date.parse(s.startedAt)))}</span>
+            <span className="r" title={s.timeSource ? 'This log has no reliable clock, so elapsed time is not recorded' : undefined}>{s.timeSource ? '—' : dur(Math.max(0, Date.parse(s.endedAt) - Date.parse(s.startedAt)))}</span>
           </div>
         ))}
-        <p className="note">“Requested model” is what the log says was asked for. Which model answered each call is not in the log, so it is not shown.</p>
+        <p className="note">{bundle.sessions.some(s => s.routedModels?.length)
+          ? '“Requested model” is what the log says was asked for. A backend name appears only where the log recorded one.'
+          : '“Requested model” is what the log says was asked for. Which model answered each call is not in the log, so it is not shown.'}</p>
       </div>
       <div className="card">
         <div className="chart-h"><span><b>Commands that failed, then the run carried on</b> · {num(fails.length)} with a non-zero exit</span></div>
@@ -157,25 +159,16 @@ function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; index: nu
   );
 }
 
-interface Props { bundle: RunGistBundle; calls: ReelCall[]; metric: 'time' | 'output' | 'none'; player: Player; now: Snapshot; mode: Mode; onMode: (mode: Mode) => void; compare: boolean; onCompare: (on: boolean) => void; banner?: React.ReactNode }
-export function Stage({ bundle, calls, metric, player, now, mode, onMode, compare, onCompare, banner }: Props) {
-  const step = bundle.steps[now.step];
+interface Props { bundle: RunGistBundle; id?: string | undefined; calls: ReelCall[]; player: Player; now: Snapshot; compare: boolean; onCompare: (on: boolean) => void; nexus: string | undefined; onInspect: () => void; onTelemetry: () => void }
+export function Stage({ bundle, id, calls, player, now, compare, onCompare, nexus, onInspect, onTelemetry }: Props) {
   return (
-    <section className="stage">
-      {banner}
-      <Prompt bundle={bundle} step={now.step} />
-      <div className="view">
-        <div className="view-h">
-          <h2 title={step.title}><em>{sLabel(now.step)}</em>{clipWords(step.title, 88)}</h2>
-          <div className="seg" role="tablist" aria-label="View">{modes.map(([id, label]) => <button key={id} role="tab" aria-selected={mode === id} onClick={() => onMode(id)}>{label}</button>)}</div>
-        </div>
-        <div className="canvas">
-          {mode === 'evolution' && <Evolution bundle={bundle} index={now.step} compare={compare} onCompare={onCompare} />}
-          {mode === 'waterfall' && <Waterfall step={step} index={now.step} call={now.call} />}
-          {mode === 'telemetry' && <Telemetry bundle={bundle} index={now.step} onStep={i => { player.pause(); player.goto(i); }} />}
-        </div>
+    <main className="stage">
+      <div className="focus">
+        <Prompt bundle={bundle} step={now.step} nexus={nexus} onTelemetry={onTelemetry} />
+        <Visual bundle={bundle} id={id} index={now.step} compare={compare} />
+        <Summary bundle={bundle} index={now.step} compare={compare} onCompare={onCompare} onInspect={onInspect} />
       </div>
-      <Transport bundle={bundle} calls={calls} metric={metric} player={player} now={now} />
-    </section>
+      <Transport bundle={bundle} calls={calls} player={player} now={now} />
+    </main>
   );
 }

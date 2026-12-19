@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { chromium } from 'playwright';
+import { isVideo } from '@rungist/core';
+import { listen, memory, staticAssets } from '../../worker/dist/tests/harness.js';
+import { sampleCodex } from '../dist/lib/samples.js';
+
+const run = promisify(execFile);
+const { env, db } = memory(staticAssets(new URL('../../worker/public/', import.meta.url)));
+const server = await listen(env), browser = await chromium.launch({ channel: 'chromium' });
+
+const seeded = await run(process.execPath, [fileURLToPath(new URL('../../../scripts/seed-showcase.mjs', import.meta.url)), '--endpoint', server.origin]);
+const filmId = seeded.stdout.match(/^http:\/\/127\.0\.0\.1:\d+\/t\/([a-z0-9-]+)$/m)[1];
+const film = JSON.parse(await readFile(new URL('../../../fixtures/astra-launch-film/bundle.json', import.meta.url), 'utf8'));
+const clips = film.assets.filter(isVideo).map(asset => asset.sha256), stills = film.assets.filter(asset => !isVideo(asset)).map(asset => asset.sha256);
+const clipStep = film.steps.findIndex(step => step.checkpoint?.video) + 1;
+
+const DESKTOP = { viewport: { width: 1440, height: 900 } }, PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
+async function open(t, path, device = DESKTOP) {
+  const context = await browser.newContext(device), page = await context.newPage(), problems = [], requested = [];
+  t.after(() => context.close());
+  page.on('pageerror', error => problems.push(String(error)));
+  page.on('console', message => { if (message.type() === 'error') problems.push(message.text()); });
+  // WHY: a video element cancels its own range request when it seeks, which is not a failure of the page.
+  page.on('requestfailed', request => { if (request.failure()?.errorText !== 'net::ERR_ABORTED') problems.push(`${request.method()} ${new URL(request.url()).pathname} ${request.failure()?.errorText}`); });
+  page.on('response', response => { if (response.status() >= 400) problems.push(`${response.status()} ${new URL(response.url()).pathname}`); });
+  page.on('request', request => requested.push(request));
+  await page.goto(server.origin + path);
+  return { page, problems, requested };
+}
+
+const SECRET = 'CobaltPineProject';
+async function importSample(page) {
+  const rows = sampleCodex(Date.now()).split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const prompt = rows.find(row => row.type === 'response_item' && row.payload.type === 'message' && row.payload.role === 'user').payload.content[0];
+  prompt.text = `${SECRET} ${prompt.text}`;
+  await page.getByRole('button', { name: 'Import', exact: true }).first().click();
+  await page.locator('.modal input[type=file]').setInputFiles({ name: 'rollout-sample.jsonl', mimeType: 'application/jsonl', buffer: Buffer.from(rows.map(row => JSON.stringify(row)).join('\n')) });
+  await page.getByRole('button', { name: 'Publish unlisted link' }).click({ trial: true });
+  await page.getByText('Edit the prompt or remove more values').click();
+  assert.match(await page.locator('.edits textarea').first().inputValue(), new RegExp(`^${SECRET} `));
+}
+const actions = page => page.evaluate(() => [...document.querySelectorAll('.modal-f .row button')].map(button => [button.textContent, button.disabled]));
+
+await test('a value added under Also remove is gone from what Publish sends, however fast Publish is pressed', async t => {
+  const { page, problems, requested } = await open(t, '/');
+  await importSample(page);
+  await page.locator('textarea[placeholder="acme-internal"]').fill(SECRET);
+  await page.getByRole('button', { name: 'Publish unlisted link' }).click();
+  await page.waitForURL(/\/t\/[a-z0-9-]+$/);
+  const id = new URL(page.url()).pathname.slice(3), posts = requested.filter(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/traces').map(request => request.postData());
+  assert.equal(posts.length, 1);
+  const json = await (await fetch(`${server.origin}/t/${id}.json`)).text(), markdown = await (await fetch(`${server.origin}/t/${id}.md`)).text();
+  assert.equal(json, posts[0]);
+  for (const [name, text] of [['the POST body', posts[0]], ['the public JSON', json], ['the public Markdown', markdown]]) assert.equal(text.split(SECRET).length - 1, 0, `${name} still holds the value the publisher removed`);
+  assert.ok(JSON.parse(json).redaction.replaced.some(row => row.rule === 'literal'));
+  assert.ok(markdown.includes('Prompt: \\[REDACTED\\] Add a pricing page'));
+  assert.deepEqual(problems, []);
+});
+
+await test('Preview and Publish switch off on the keystroke and come back only for a draft of the current text', async t => {
+  const { page, problems } = await open(t, '/');
+  await importSample(page);
+  assert.deepEqual(await actions(page), [['Preview in viewer', false], ['Publish unlisted link', false]]);
+  const onKeystroke = await page.evaluate(() => {
+    const field = document.querySelector('.modal input[maxlength="120"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Renamed before publishing');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    return [...document.querySelectorAll('.modal-f .row button')].map(button => button.disabled);
+  });
+  assert.deepEqual(onKeystroke, [true, true]);
+  await page.getByRole('button', { name: 'Preview in viewer' }).click();
+  await page.locator('main.stage').waitFor();
+  assert.match(await page.title(), /Renamed before publishing/);
+  assert.deepEqual(problems, []);
+});
+
+const clip = page => page.evaluate(() => {
+  const video = document.querySelector('main.stage video'), slider = document.querySelector('main.stage .clip input[type=range]');
+  return { at: video.currentTime, length: video.duration, slider: Number(slider.value), paused: video.paused, ready: video.readyState, width: video.videoWidth };
+});
+
+await test('a clip checkpoint plays in the page, and the position slider follows it so the arrow keys step from where it is', async t => {
+  const { page, problems, requested } = await open(t, `/t/${filmId}?step=${clipStep}`);
+  await page.waitForFunction(() => { const video = document.querySelector('main.stage video'); return video && video.readyState >= 2 && video.currentTime > 0.2; }, null, { timeout: 30_000 });
+  const early = await clip(page);
+  assert.ok(early.ready >= 2 && early.width > 0 && !early.paused);
+  await page.waitForFunction(() => document.querySelector('main.stage video').currentTime > 2, null, { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Pause clip' }).click();
+  // WHY: the slider is brought level when the pause event arrives, a moment after the click returns.
+  await page.waitForFunction(() => { const video = document.querySelector('main.stage video'); return video.paused && Number(document.querySelector('main.stage .clip input[type=range]').value) === Math.round(video.currentTime / video.duration * 1000); });
+  const paused = await clip(page), tick = paused.length / 1000;
+  assert.ok(paused.at > early.at + 1.5, `played from ${early.at}s to ${paused.at}s`);
+  assert.ok(Math.abs(paused.slider * tick - paused.at) <= tick, `slider at ${paused.slider} of 1000 while the clip is at ${paused.at}s of ${paused.length}s`);
+  await page.getByLabel('Clip position').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => !document.querySelector('main.stage video').seeking);
+  const stepped = await clip(page);
+  assert.equal(stepped.slider, paused.slider + 1);
+  assert.ok(stepped.at > paused.at - tick && stepped.at <= paused.at + 2 * tick, `ArrowRight moved the clip from ${paused.at}s to ${stepped.at}s`);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(() => !document.querySelector('main.stage video').seeking);
+  const back = await clip(page);
+  assert.equal(back.slider, paused.slider - 1);
+  assert.ok(Math.abs(back.at - (paused.slider - 1) * tick) <= tick);
+  const media = requested.map(request => new URL(request.url()).pathname).filter(path => path.includes('/media/'));
+  assert.ok(media.length > 0 && media.every(path => path.startsWith(`/t/${filmId}/media/`) && clips.includes(path.split('/').at(-1))));
+  assert.deepEqual(problems, []);
+});
+
+await test('pressing the compacted line opens the panel beneath it to its real height, and pressing again closes it', async t => {
+  const { page, problems } = await open(t, `/t/${filmId}`);
+  let found = 0;
+  for (let step = 1; step <= film.steps.length && !found; step++) {
+    await page.goto(`${server.origin}/t/${filmId}?step=${step}`);
+    await page.locator('main.stage').waitFor();
+    if (await page.locator('main.stage .cx-line').count()) found = step;
+  }
+  assert.ok(found > 0, 'no step of the film shows compacted agent work');
+  const height = () => page.evaluate(() => document.querySelector('main.stage .cx-body').getBoundingClientRect().height);
+  const settle = wanted => page.waitForFunction(open => { const body = document.querySelector('main.stage .cx-body'); return body.inert !== open && body.getAnimations({ subtree: true }).length === 0 && document.querySelector('main.stage .cx').getAnimations().length === 0; }, wanted);
+  const line = page.locator('main.stage .cx-line');
+  assert.equal(await line.getAttribute('aria-expanded'), 'false');
+  const closed = await height();
+  await line.click();
+  await settle(true);
+  const opened = await height(), rows = await page.locator('main.stage .cx-rows li').count();
+  assert.equal(await line.getAttribute('aria-expanded'), 'true');
+  assert.ok(rows > 0 && opened >= closed + rows * 12, `panel went from ${closed}px to ${opened}px for ${rows} rows`);
+  await line.click();
+  await settle(false);
+  assert.ok(Math.abs(await height() - closed) < 1);
+  assert.deepEqual(problems, []);
+});
+
+await test('the Proof & Privacy inspector hashes every clip from its run and every still from the asset store', async t => {
+  const { page, problems, requested } = await open(t, `/t/${filmId}`);
+  await page.locator('button.seal').click();
+  await page.getByText(`${film.assets.length} of ${film.assets.length} media files match their SHA-256`).waitFor({ timeout: 60_000 });
+  const fetched = new Set(requested.filter(request => request.resourceType() === 'fetch').map(request => new URL(request.url()).pathname));
+  for (const hash of clips) { assert.ok(fetched.has(`/t/${filmId}/media/${hash}`), `clip ${hash.slice(0, 8)} was not hashed from its run`); assert.equal(fetched.has(`/a/${hash}`), false); }
+  for (const hash of stills) assert.ok(fetched.has(`/a/${hash}`), `still ${hash.slice(0, 8)} was not hashed`);
+  assert.equal(clips.length + stills.length, film.assets.length);
+  assert.deepEqual(problems, []);
+});
+
+await test('on a phone the selected inspector tab sits whole inside the tab strip, on opening and after every switch', async t => {
+  const { page, problems } = await open(t, `/t/${filmId}`, PHONE);
+  await page.locator('button.seal').click();
+  await page.locator('.drawer [role=tab][aria-selected=true]').waitFor();
+  const selected = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => {
+    const strip = document.querySelector('.drawer .tabs').getBoundingClientRect(), tab = document.querySelector('.drawer [role=tab][aria-selected=true]'), box = tab.getBoundingClientRect();
+    done({ tab: tab.textContent, cutLeft: Math.max(0, Math.round(strip.left - box.left)), cutRight: Math.max(0, Math.round(box.right - strip.right)) });
+  })));
+  assert.deepEqual(await selected(), { tab: 'Proof & Privacy', cutLeft: 0, cutRight: 0 });
+  const labels = await page.locator('.drawer [role=tab]').allTextContents();
+  for (const label of [...labels, ...labels.toReversed()]) {
+    await page.evaluate(name => [...document.querySelectorAll('.drawer [role=tab]')].find(tab => tab.textContent === name).click(), label);
+    assert.deepEqual(await selected(), { tab: label, cutLeft: 0, cutRight: 0 });
+  }
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  assert.deepEqual(problems, []);
+});
+
+await browser.close();
+await server.close();
+db.close();

@@ -1,22 +1,32 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { canonicalJson, detectImageMeta, makeTraceId, sha256, validateBundle } from '@rungist/core';
+import { canonicalJson, describeLeaks, detectImageMeta, makeTraceId, scanTraceForLeaks, sha256, traceFacts, validateBundle } from '@rungist/core';
+import { BoardPage, BoardsPage } from '../dist/components/Boards.js';
 import { NexusCard } from '../dist/components/Nexus.js';
+import { Stage, Telemetry } from '../dist/components/Stage.js';
 import { TopBar } from '../dist/components/TopBar.js';
+import { attachTrace, boardKeys, boardSlug, createBoard, publishErrors, publishTrace } from '../dist/lib/api.js';
+import { BoardCheck, auditCsv, boardAudit, nexusShare, runNexusShare, sealOf, sealTally, searchRuns } from '../dist/lib/board.js';
 import { clipWords, fitWords } from '../dist/lib/format.js';
 import { claimedCommits, verifyCommits } from '../dist/lib/github.js';
 import { diffLines, tokenize } from '../dist/lib/highlight.js';
-import { Drafting, defaultTitle, draft, readSession } from '../dist/lib/importer.js';
-import { REEL_LABEL_GAP, cumulativeTree, nexusFacts, openingStep, recovered, reel, reelLabels, units } from '../dist/lib/model.js';
+import { Drafting, defaultTitle, draft, readSession, scrubPreview } from '../dist/lib/importer.js';
+import { REEL_LABEL_GAP, cumulativeTree, nexusFacts, openingStep, recovered, reel, reelLabels, resultOf, units } from '../dist/lib/model.js';
 import { Player } from '../dist/lib/player.js';
+import { recipeFacts, sharePost } from '../dist/lib/recipe.js';
+import { stepFromUrl } from '../dist/lib/router.js';
 import { ProofCheck } from '../dist/lib/proof.js';
-import { sampleClaude, sampleCodex } from '../dist/lib/samples.js';
+import { lookupPullRequest } from '../dist/lib/pullrequest.js';
+import { SAMPLE_SUMMARY, sampleClaude, sampleCodex } from '../dist/lib/samples.js';
 import { tamperStep, tamperTarget, verifyAssets, verifyChain } from '../dist/lib/verify.js';
 
 globalThis.cancelAnimationFrame ??= () => {};
+const kept = new Map();
+globalThis.sessionStorage ??= new Proxy({ getItem: key => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, String(value)), removeItem: key => void kept.delete(key) }, { ownKeys: () => [...kept.keys()], getOwnPropertyDescriptor: (_, key) => kept.has(key) ? { enumerable: true, configurable: true, value: kept.get(key) } : undefined });
 const bytes = text => new TextEncoder().encode(text);
 const local = async (name, text) => {
   const result = await draft(await readSession(name, bytes(text)), { title: 'Sample run', summary: '', literals: [] });
@@ -270,7 +280,7 @@ const session = (cwd, commands, prompt = 'Tidy the landing page repo.') => {
   return rows.join('\n') + '\n';
 };
 
-await test('the browser import removes the account name itself and leaves every email address to the core redactor', async () => {
+await test('the browser import removes the account name itself and leaves every email address, GitHub noreply ones included, to the core redactor', async () => {
   const commands = [
     ['whoami', 'ada'],
     ['git log -1 --format=%an%n%ae', 'Ada Lovelace\nada.lovelace@private.example'],
@@ -284,12 +294,12 @@ await test('the browser import removes the account name itself and leaves every 
   const result = await draft(read, { title: 'Tidy', summary: '', literals: [] });
   assert.equal(result.ok, true);
   const outputs = result.bundle.steps.flatMap(s => s.tools).map(t => t.output);
-  assert.deepEqual(outputs.slice(0, 3), ['[REDACTED]', 'Ada Lovelace\n[REDACTED]', '[REDACTED]\n4821+octo@users.noreply.github.com']);
+  assert.deepEqual(outputs.slice(0, 3), ['[REDACTED]', 'Ada Lovelace\n[REDACTED]', '[REDACTED]\n[REDACTED]']);
   assert.match(outputs[3], /git@github\.com:example\/landing\.git/);
   assert.match(outputs[4], /1 \[REDACTED\]  staff[^]*\nadapter\.ts$/);
   assert.doesNotMatch(canonicalJson(result.bundle), /private\.example|navy\.example|\bada\b/);
   const replaced = Object.fromEntries(result.bundle.redaction.replaced.map(r => [r.rule, r.count]));
-  assert.deepEqual([replaced.literal, replaced['email-address']], [2, 2]);
+  assert.deepEqual([replaced.literal, replaced['email-address']], [2, 3]);
   assert.equal((await validateBundle(result.bundle)).ok, true);
 
   for (const [user, cwd] of [['linus', homes.linus], ['hopper', homes.hopper]]) {
@@ -327,30 +337,191 @@ await test('reel labels keep a minimum gap at phone width whichever step is curr
   }
 });
 
-const bar = current => renderToStaticMarkup(createElement(TopBar, { ...(current ? { current } : {}), featured: [], onOpen() {}, onHome() {}, onImport() {}, onCopyAgent() {}, onCopyLink() {}, onSeal() {}, onNexus() {} }));
+const bar = (props = {}) => renderToStaticMarkup(createElement(TopBar, { onHome() {}, onBoards() {}, onImport() {}, ...props }));
 const plain = markup => markup.replace(/<[^>]+>/g, '');
 
-await test('every page opens with one line that says what RunGist is and who it serves', () => {
-  const pitch = 'GitHub Gist for coding-agent runs — replayable, redacted, tamper-evident build receipts for PR reviews and client handoffs.';
+await test('the top bar is brand, title, Boards, Import, Share and one seal, with no banner beneath it', () => {
   const blank = bar();
-  assert.equal(blank.split('class="pitch"').length, 2);
-  assert.ok(plain(blank).includes(pitch));
-  assert.doesNotMatch(blank, /nx-chip/);
-  const current = { id: undefined, title: 'Sample run', owner: undefined, step: 0, steps: 3, local: true, nexus: undefined };
-  assert.doesNotMatch(bar(current), /nx-chip|Fireworks/);
-  const onNexus = bar({ ...current, nexus: 'Fireworks Nexus · 91.3% cached' });
-  assert.ok(plain(onNexus).includes(pitch));
-  assert.match(onNexus, /<button class="nx-chip"[^>]*>.*Fireworks Nexus · 91\.3% cached<\/button>/);
+  assert.doesNotMatch(blank, /class="pitch"|nx-chip|class="seal|sharebtn/);
+  assert.match(blank, /<a class="navlink wide" href="\/boards">Boards<\/a>/);
+  assert.equal(blank.split('<header').length, 2);
+  assert.ok(blank.endsWith('</header>'));
+  const trace = bar({ current: { id: undefined, title: 'Sample run', local: true }, onShare() {}, onSeal() {} });
+  assert.equal(trace.split('class="seal').length, 2);
+  assert.deepEqual([...trace.matchAll(/<(?:a|button) class="(?:navlink|btn) wide[^"]*"[^>]*>(?:<svg.*?<\/svg>)?([^<]+)</g)].map(m => m[1]), ['Boards', 'Import', 'Share']);
+  assert.doesNotMatch(trace, /sha256:|Step \d+ of|Copy for Agent|Read Recipe/);
+  assert.match(trace, /<button class="btn wide sharebtn" aria-haspopup="dialog">/);
+  assert.match(bar({ crumbs: ['Boards', 'Platform team'], at: 'boards' }), /<span class="last">Platform team<\/span>.*aria-current="page">Boards</);
+});
+
+await test('the first screen of a run is the prompt, one visual, one summary line and the timeline', async () => {
+  const bundle = await local('codex.jsonl', sampleCodex()), strip = reel(bundle);
+  const now = { step: 1, call: 0, playing: false, speed: 1 };
+  const stage = renderToStaticMarkup(createElement(Stage, { bundle, calls: strip.calls, player: new Player(bundle.steps.map(units)), now, compare: false, onCompare() {}, nexus: 'Fireworks Nexus · 91.3% cached', onInspect() {}, onTelemetry() {} }));
+  assert.doesNotMatch(stage, /class="(?:tree|code|chips|tabs|counts|tiles|rail|agent)[ "]/);
+  assert.equal(stage.split('Inspect Diff &amp; Tools').length, 2);
+  assert.match(stage, /<footer class="transport"/);
+  assert.match(stage, /Step 2 of 5/);
+  assert.match(stage, /<button aria-label="Previous step">.*<button aria-label="Next step">/);
+  assert.match(stage, /<button class="nx-chip"[^>]*>.*Fireworks Nexus · 91\.3% cached<\/button>/);
+  assert.match(plain(stage), /npm test.*exit 1/);
+  const bare = renderToStaticMarkup(createElement(Stage, { bundle, calls: strip.calls, player: new Player(bundle.steps.map(units)), now, compare: false, onCompare() {}, nexus: undefined, onInspect() {}, onTelemetry() {} }));
+  assert.doesNotMatch(bare, /nx-chip|Fireworks/);
+});
+
+await test('the dirty sample shows what was scrubbed, before and after, and nothing private survives', async () => {
+  const session = await readSession('sample.jsonl', bytes(sampleCodex(Date.UTC(2027, 0, 5))));
+  const result = await draft(session, { title: 'Sample run', summary: SAMPLE_SUMMARY, literals: [] });
+  assert.equal(result.ok, true);
+  assert.deepEqual(traceFacts(result.bundle).scrub, { secrets: 3, identities: 3, paths: 6, withheldOutputs: 1, dropped: 0 });
+  assert.doesNotMatch(canonicalJson(result.bundle), /sk-proj|fw_3x|@example\.test|alex|private\/customers/);
+  assert.equal(result.bundle.steps[0].startedAt.slice(0, 10), '2027-01-05');
+  assert.notEqual(result.bundle.provenance.stepHashes[0], (await local('codex.jsonl', sampleCodex())).provenance.stepHashes[0]);
+  const rows = scrubPreview(session, result.bundle);
+  assert.equal(rows.length, 6);
+  const text = side => side.head + side.cut + side.tail;
+  assert.deepEqual(rows.map(r => r.where), ['S1 · prompt', 'S1 · command', 'S1 · command', 'S1 · command', 'S1 · output', 'S1 · output']);
+  assert.match(rows[0].before.cut, /^alex\.dev@example\.test$/); assert.equal(rows[0].after.cut, '[REDACTED]');
+  assert.equal(text(rows[1].after), 'ls ./src'); assert.match(text(rows[1].before), /^ls \/Users\/alex\/code\/landing\/src$/);
+  assert.match(text(rows[2].after), /^\[command withheld/);
+  assert.match(rows[4].before.cut, /^FIREWORKS_API_KEY=fw_3x/); assert.equal(text(rows[4].after), '[REDACTED]');
+  assert.match(rows[5].before.cut, /^OPENAI_API_KEY=sk-proj-/);
+  assert.deepEqual(scrubPreview(session, result.bundle, 2).length, 2);
+});
+
+const boardRun = async (bundle, patch = {}) => {
+  const served = canonicalJson(bundle), root = await sha256(served);
+  return { run: { id: makeTraceId(bundle.title, root), root_hash: root, title: bundle.title, summary: '', step_count: bundle.steps.length, commit_count: 0, fresh_input_tokens: 0, cache_read_tokens: 0, output_tokens: 0,
+    secrets_scrubbed: 3, values_scrubbed: 12, outputs_withheld: 1, nexus_fresh_input_tokens: 29_700, nexus_cache_read_tokens: 311_300, received_at: '2026-12-19T10:00:00.000Z', added_at: '2026-12-19T10:00:01.000Z', ...patch }, served };
+};
+const boardRow = { slug: 'platform-team', name: 'Platform team', description: 'Agent PRs', owner_label: null, created_at: '2026-12-19T09:00:00.000Z', active_at: '2026-12-19T10:00:01.000Z', run_count: 3, step_count: 15, commit_count: 0,
+  secrets_scrubbed: 9, values_scrubbed: 36, outputs_withheld: 3, nexus_fresh_input_tokens: 59_400, nexus_cache_read_tokens: 622_600, nexus_run_count: 2 };
+
+await test('a tool result on the first screen is one short line, so a long output cannot widen a phone', () => {
+  const call = (patch) => ({ name: 'exec_command', category: 'shell', input: 'npm test', ...patch });
+  assert.equal(resultOf(call({ output: 'building\n\n14 passed\n' })), '14 passed');
+  assert.equal(resultOf(call({ output: 'x'.repeat(80) })), `${'x'.repeat(43)}…`);
+  assert.equal(resultOf(call({ output: 'FAIL', exitCode: 1 })), 'exit 1');
+  assert.equal(resultOf(call({ withheld: 'outside-workspace' })), 'output withheld');
+  assert.equal(resultOf(call({})), '');
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /^\.story li b\{[^}]*min-width:0;max-width:45%;overflow:hidden;text-overflow:ellipsis/m);
+  assert.equal(css.split('.quiet{').length, 2);
+});
+
+await test('a board re-verifies every run in the browser and tells unaltered, edited and unreachable apart', async () => {
+  const bundle = await local('codex.jsonl', sampleCodex());
+  const good = await boardRun(bundle), edited = await boardRun({ ...bundle, title: 'Second run' }), gone = await boardRun({ ...bundle, title: 'Third run' }), swapped = await boardRun({ ...bundle, title: 'Fourth run' }, { root_hash: 'f'.repeat(64) });
+  const tampered = JSON.parse(edited.served); tampered.steps[1].title = 'Rewritten after publish';
+  const records = new Map([[good.run.id, good.served], [edited.run.id, canonicalJson(tampered)], [swapped.run.id, swapped.served]]);
+  const load = async id => { if (id === gone.run.id) throw new Error('HTTP 503'); return records.get(id); };
+  assert.equal(await sealOf(good.run, load), 'unaltered');
+  assert.equal(await sealOf(edited.run, load), 'void');
+  assert.equal(await sealOf(swapped.run, load), 'void');
+  assert.equal(await sealOf(gone.run, load), 'unreachable');
+  assert.equal(await sealOf(good.run, async () => undefined), 'unreachable');
+  assert.equal(await sealOf(good.run, async () => '{not json'), 'void');
+  const check = new BoardCheck(), runs = [good.run, edited.run, gone.run, swapped.run], seen = [];
+  const stop = check.subscribe(() => seen.push(check.snapshot()));
+  await check.verify(runs, load, () => 1234);
+  stop();
+  assert.deepEqual(seen[0].seals, Object.fromEntries(runs.map(r => [r.id, 'checking'])));
+  assert.equal(seen[0].running, true);
+  const done = check.snapshot();
+  assert.deepEqual([done.running, done.checkedAt], [false, 1234]);
+  assert.deepEqual(sealTally(runs, done.seals), { unaltered: 1, void: 2, unreachable: 1, checked: 4 });
+  assert.deepEqual(sealTally(runs, {}), { unaltered: 0, void: 0, unreachable: 0, checked: 0 });
+});
+
+await test('the board audit exports every run with its check, and the CSV cannot run a formula', async () => {
+  const bundle = await local('codex.jsonl', sampleCodex());
+  const first = await boardRun(bundle), risky = await boardRun({ ...bundle, title: '=HYPERLINK("https://evil.example","x"), then' }, { nexus_fresh_input_tokens: null, nexus_cache_read_tokens: null });
+  const detail = { board: boardRow, runs: [first.run, risky.run] };
+  const audit = boardAudit(detail, { [first.run.id]: 'unaltered', [risky.run.id]: 'checking' }, 'https://rungist.example.test', '2026-12-19T11:00:00.000Z');
+  assert.deepEqual([audit.schema, audit.exportedAt, audit.board.url, audit.board.nexusCacheReadShare], ['rungist.board-audit.v1', '2026-12-19T11:00:00.000Z', 'https://rungist.example.test/b/platform-team', '91.3%']);
+  assert.deepEqual(audit.runs.map(r => [r.url, r.rootHash, r.browserCheck]), [[`https://rungist.example.test/t/${first.run.id}`, first.run.root_hash, 'unaltered'], [`https://rungist.example.test/t/${risky.run.id}`, risky.run.root_hash, 'not-run']]);
+  const lines = auditCsv(audit).split('\r\n');
+  assert.equal(lines.length, 4); assert.equal(lines[3], '');
+  assert.equal(lines[0], 'id,url,title,rootHash,steps,commits,secretsScrubbed,valuesScrubbed,outputsWithheld,nexusCacheReadTokens,nexusFreshInputTokens,addedAt,browserCheck');
+  assert.ok(lines[1].endsWith(',5,0,3,12,1,311300,29700,2026-12-19T10:00:01.000Z,unaltered'));
+  assert.ok(lines[2].includes(`,"'=HYPERLINK(""https://evil.example"",""x""), then",`));
+  assert.ok(lines[2].endsWith(',5,0,3,12,1,,,2026-12-19T10:00:01.000Z,not-run'));
+  assert.equal(nexusShare(boardRow), '91.3%'); assert.equal(runNexusShare(risky.run), undefined);
+});
+
+await test('boards render three facts a card, four totals a page, and never print the publish key', async () => {
+  const bundle = await local('codex.jsonl', sampleCodex()), { run } = await boardRun(bundle), key = `rgb_${'a'.repeat(64)}`;
+  const list = renderToStaticMarkup(createElement(BoardsPage, { boards: [boardRow, { ...boardRow, slug: 'empty-one', name: 'Empty one', description: '', run_count: 0, nexus_fresh_input_tokens: 0, nexus_cache_read_tokens: 0 }], onOpen() {}, onNew() {} }));
+  assert.match(list, /<a class="bcard" href="\/b\/platform-team"><h3>Platform team<\/h3><p>Agent PRs<\/p><span>3 runs · 0 commits · 91\.3% cached<\/span><\/a>/);
+  assert.match(list, /<span>0 runs · 0 commits<\/span>/);
+  assert.match(renderToStaticMarkup(createElement(BoardsPage, { boards: [], onOpen() {}, onNew() {} })), /No boards yet/);
+  const props = { detail: { board: boardRow, runs: [run] }, check: new BoardCheck(), notify() {}, onCopy() {}, onOpen() {}, onPublish() {}, onChanged() {}, onDeleted() {} };
+  const open = renderToStaticMarkup(createElement(BoardPage, props));
+  assert.equal(open.split('<dt>').length, 5);
+  assert.deepEqual([...plain(open.slice(open.indexOf('<dl'), open.indexOf('</dl>'))).matchAll(/[\d.,%]+/g)].map(m => m[0]), ['3', '0', '36', '91.3%']);
+  for (const label of ['Verify All in Browser', 'Publish Run to Board', 'Export JSON', 'Export CSV']) assert.ok(open.includes(label), label);
+  assert.doesNotMatch(open, /keybox|Remove|rgb_/);
+  assert.match(open, new RegExp(`<a href="/t/${run.id}"><b>Sample run</b><span>5 steps · 91\\.3% cached</span></a>`));
+  boardKeys.set({ slug: 'platform-team', key, name: 'Platform team' });
+  const held = renderToStaticMarkup(createElement(BoardPage, props));
+  assert.match(held, /keybox.*Copy key.*Copy CLI command.*Delete board/);
+  assert.match(held, />Remove</);
+  assert.doesNotMatch(held, /rgb_/);
+  assert.deepEqual(boardKeys.list(), [{ slug: 'platform-team', key, name: 'Platform team' }]);
+  sessionStorage.setItem('rungist.board.broken', '{"key":"nope"}');
+  assert.equal(boardKeys.get('broken'), undefined); assert.equal(boardKeys.list().length, 1);
+  boardKeys.clear('platform-team');
+  assert.equal(boardKeys.get('platform-team'), undefined);
+});
+
+await test('publishing to a board sends its slug and key, and a board link or slug is accepted for one you did not create', async () => {
+  const bundle = await local('codex.jsonl', sampleCodex()), key = `rgb_${'b'.repeat(64)}`, root = await sha256(canonicalJson(bundle)), id = makeTraceId(bundle.title, root), sent = [];
+  const real = globalThis.fetch;
+  const answer = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  try {
+    globalThis.fetch = async (url, init) => { sent.push({ url, init }); return answer(201, { id, rootHash: root, manageToken: 'rgm_' + 'c'.repeat(64), board: { slug: 'platform-team', url: 'x' } }); };
+    assert.deepEqual(await publishTrace(bundle, { slug: 'platform-team', key }), { ok: true, trace: { id, rootHash: root, manageToken: 'rgm_' + 'c'.repeat(64), board: 'platform-team' } });
+    assert.deepEqual([sent[0].url, sent[0].init.headers['X-Board-Slug'], sent[0].init.headers['X-Board-Token']], ['/api/traces', 'platform-team', key]);
+    assert.equal((await publishTrace(bundle)).trace.board, undefined);
+    assert.equal('X-Board-Slug' in sent[1].init.headers || 'X-Board-Token' in sent[1].init.headers, false);
+    globalThis.fetch = async () => answer(403, { error: 'FORBIDDEN' });
+    assert.deepEqual(await publishTrace(bundle, { slug: 'platform-team', key }), { ok: false, status: 403, code: 'FORBIDDEN' });
+    assert.deepEqual(await attachTrace({ slug: 'platform-team', key }, id), { ok: false, status: 403, code: 'FORBIDDEN' });
+    globalThis.fetch = async () => answer(201, { slug: 'platform-team', url: 'x', publishToken: key });
+    assert.deepEqual(await createBoard({ name: '  Platform   team ', description: 'Agent PRs', ownerLabel: '' }), { ok: true, board: { slug: 'platform-team', key, name: 'Platform team' } });
+    globalThis.fetch = async () => answer(201, { slug: 'platform-team', url: 'x', publishToken: 'not-a-key' });
+    assert.equal((await createBoard({ name: 'x', description: '', ownerLabel: '' })).code, 'UNEXPECTED_RESPONSE');
+  } finally { globalThis.fetch = real; }
+  assert.equal(boardSlug(' https://rungist.example.test/b/platform-team/ '), 'platform-team');
+  assert.equal(boardSlug('platform-team'), 'platform-team');
+  for (const wrong of ['', 'ab', 'Platform', 'a--b', '-ab', 'https://rungist.example.test/t/platform-team']) assert.equal(boardSlug(wrong), undefined, wrong);
+  for (const code of ['BOARD_NOT_FOUND', 'FORBIDDEN', 'BOARD_FULL']) assert.match(publishErrors[code], /Nothing was published/);
+});
+
+await test('a pull request is matched against the run by asking GitHub directly, and limits are reported as not checked', async () => {
+  const bundle = await local('codex.jsonl', sampleCodex()), pr = { owner: 'acme', repo: 'app', number: 12 }, asked = [];
+  bundle.steps[1] = { ...bundle.steps[1], commit: { sha: 'b'.repeat(40), message: 'Add pricing page', committedAt: bundle.steps[1].endedAt } };
+  const reply = (status, body, headers = {}) => async (url, init) => { asked.push({ url, init }); return new Response(JSON.stringify(body), { status, headers }); };
+  const found = await lookupPullRequest(bundle, pr, reply(200, [{ sha: 'b'.repeat(40), commit: { message: 'Add pricing page\n\nbody' } }, { sha: 'c'.repeat(40), commit: { message: 'By hand' } }]));
+  assert.deepEqual([asked[0].url, asked[0].init.credentials, asked[0].init.referrerPolicy], ['https://api.github.com/repos/acme/app/pulls/12/commits?per_page=100', 'omit', 'no-referrer']);
+  assert.equal(found.status, 'matched');
+  assert.deepEqual([found.match.matched, found.match.traceOnly, found.match.commits.map(c => [c.subject, c.step])], [1, 0, [['Add pricing page', 1], ['By hand', undefined]]]);
+  assert.deepEqual(await lookupPullRequest(bundle, pr, reply(403, {}, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1800000000' })), { status: 'rate-limited', resetAt: 1_800_000_000_000 });
+  assert.deepEqual(await lookupPullRequest(bundle, pr, reply(429, {})), { status: 'rate-limited', resetAt: undefined });
+  assert.deepEqual(await lookupPullRequest(bundle, pr, reply(404, {})), { status: 'missing' });
+  assert.deepEqual(await lookupPullRequest(bundle, pr, reply(403, {})), { status: 'unreachable' });
+  assert.deepEqual(await lookupPullRequest(bundle, pr, reply(200, { message: 'not a list' })), { status: 'unreachable' });
+  assert.deepEqual(await lookupPullRequest(bundle, pr, async () => { throw new TypeError('offline'); }), { status: 'unreachable' });
 });
 
 await test('the Nexus card reports only what the Nexus session logs record, and stays away from other runs', async () => {
   const codex = await local('codex.jsonl', sampleCodex()), claude = await local('claude.jsonl', sampleClaude());
-  const facts = nexusFacts(codex);
-  assert.deepEqual([facts.sessions.length, facts.of, facts.providers, facts.models, facts.tools], [1, 1, ['fireworks-ai'], ['nexus/auto'], 11]);
-  assert.deepEqual(facts.usage, { calls: 11, freshInputTokens: 29_700, cacheReadTokens: 311_300, outputTokens: 3_410, reasoningTokens: 0 });
+  const facts = nexusFacts(codex), usageOf = f => ({ calls: f.calls, freshInputTokens: f.freshInputTokens, cacheReadTokens: f.cacheReadTokens, outputTokens: f.outputTokens, reasoningTokens: f.reasoningTokens });
+  assert.deepEqual([facts.sessionCount, facts.totalSessions, facts.requestedModels, facts.routedModels, facts.toolCalls], [1, 1, ['nexus/auto'], [], 11]);
+  assert.deepEqual(usageOf(facts), { calls: 11, freshInputTokens: 29_700, cacheReadTokens: 311_300, outputTokens: 3_410, reasoningTokens: null });
   const card = plain(renderToStaticMarkup(createElement(NexusCard, { bundle: codex })));
   for (const fact of ['Built on Fireworks Nexus', 'fireworks-ai · nexus/auto', '91.3%of input tokens were cache reads', '311,300 cache read', '29,700 fresh input', 'Nexus sessions1', 'Model calls11', 'Tool calls11', 'Output tokens3,410',
-    'Codex · nexus/auto91.3%11 model calls11 tool calls29.7k fresh input311k cache read3.4k output', 'Local Codex logs do not record which downstream model answered each call']) assert.ok(card.includes(fact), fact);
+    'Codex · nexus/auto91.3%11 model calls11 tool calls29.7k fresh input311k cache read3.4k output', 'These logs do not record which downstream model answered each call']) assert.ok(card.includes(fact), fact);
   assert.doesNotMatch(card, /\$|saved|routed to|gpt|deepseek|claude/i);
 
   assert.equal(nexusFacts(claude), undefined);
@@ -358,10 +529,13 @@ await test('the Nexus card reports only what the Nexus session logs record, and 
 
   const mixed = { ...codex, sessions: [claude.sessions[0], codex.sessions[0]], steps: [...claude.steps, ...codex.steps.map(s => ({ ...s, session: 1 }))] };
   const part = nexusFacts(mixed);
-  assert.deepEqual([part.sessions.map(s => s.index), part.of, part.tools, part.usage], [[1], 2, 11, facts.usage]);
+  assert.deepEqual([part.perSession.map(s => s.index), part.totalSessions, part.toolCalls, usageOf(part)], [[1], 2, 11, usageOf(facts)]);
   assert.ok(plain(renderToStaticMarkup(createElement(NexusCard, { bundle: mixed }))).includes('Nexus sessions1 of 2'));
   const direct = { ...claude, sessions: [{ ...claude.sessions[0], requestedModel: 'nexus/auto' }] };
-  assert.equal(nexusFacts(direct).sessions.length, 1);
+  assert.equal(nexusFacts(direct).sessionCount, 1);
+  assert.equal(nexusFacts({ ...codex, sessions: [{ ...codex.sessions[0], requestedModel: 'accounts/fireworks/models/direct' }] }), undefined);
+  const routed = { ...codex, sessions: [{ ...codex.sessions[0], routedModels: ['backend-test'] }] };
+  assert.match(plain(renderToStaticMarkup(createElement(NexusCard, { bundle: routed }))), /Backend the log recorded for routed calls: backend-test\. No per-call split or savings figure is shown\./);
   const silent = { ...codex, sessions: [{ ...codex.sessions[0], usage: { ...codex.sessions[0].usage, freshInputTokens: 0, cacheReadTokens: 0 } }] };
   assert.ok(plain(renderToStaticMarkup(createElement(NexusCard, { bundle: silent }))).includes('—of input tokens were cache reads'));
 });
@@ -383,4 +557,78 @@ await test('titles are cut between words, never inside one', () => {
   assert.equal(fitWords('RunGist Web Viewer — Claude Code polish', 160, measure), 'RunGist Web Viewer…');
   assert.equal(fitWords('RunGist Web Viewer — Claude Code polish', 100, measure), 'RunGist Web…');
   assert.equal(fitWords('supercalifragilistic', 40, measure), 'supercalifragilistic');
+});
+
+await test('a step link in the address opens that step, and a bad one falls back to the default', () => {
+  assert.equal(stepFromUrl('', '#s12'), 11);
+  assert.equal(stepFromUrl('?step=3', ''), 2);
+  assert.equal(stepFromUrl('?step=3', '#s7'), 6);
+  for (const [search, hash] of [['', ''], ['', '#s0'], ['', '#step-4'], ['?step=0', ''], ['?step=-2', ''], ['?step=1e3', ''], ['', '#s1234567']]) assert.equal(stepFromUrl(search, hash), undefined, `${search}${hash}`);
+});
+
+await test('board search matches title, summary, agent, model, repository and hash, and an empty query keeps every run', async () => {
+  const run = (patch) => ({ id: 'run-0123456789abcdef', root_hash: 'a'.repeat(64), title: 'Pricing page', summary: 'Three tiers', sessions_json: JSON.stringify([{ agent: 'codex', provider: 'fireworks-ai', requestedModel: 'nexus/auto' }]), repo_url: 'https://github.com/example/landing', ...patch });
+  const runs = [run({}), run({ id: 'retry-fedcba9876543210', root_hash: 'b'.repeat(64), title: 'Retry helper', summary: 'Backs off three times', sessions_json: JSON.stringify([{ agent: 'aider', provider: 'unknown', requestedModel: 'example/model' }]), repo_url: null }), run({ id: 'old-0000000000000000', root_hash: 'c'.repeat(64), title: 'Old run', summary: '', sessions_json: '{not json', repo_url: null })];
+  const ids = query => searchRuns(runs, query).map(r => r.title);
+  assert.equal(searchRuns(runs, '  '), runs);
+  assert.deepEqual(ids('PRICING'), ['Pricing page']);
+  assert.deepEqual(ids('three'), ['Pricing page', 'Retry helper']);
+  assert.deepEqual(ids('aider'), ['Retry helper']);
+  assert.deepEqual(ids('nexus codex'), ['Pricing page']);
+  assert.deepEqual(ids('example/landing'), ['Pricing page']);
+  assert.deepEqual(ids('bbbbbbbb'), ['Retry helper']);
+  assert.deepEqual(ids('old'), ['Old run']);
+  assert.deepEqual(ids('pricing aider'), []);
+  const page = props => renderToStaticMarkup(createElement(BoardPage, { check: new BoardCheck(), notify() {}, onCopy() {}, onOpen() {}, onPublish() {}, onChanged() {}, onDeleted() {}, ...props }));
+  const board = { slug: 'team', name: 'Team', description: '', owner_label: null, created_at: '2026-12-19T00:00:00Z', active_at: '2026-12-19T00:00:00Z', run_count: 0, step_count: 0, commit_count: 0, secrets_scrubbed: 0, values_scrubbed: 0, outputs_withheld: 0, nexus_fresh_input_tokens: 0, nexus_cache_read_tokens: 0, nexus_run_count: 0 };
+  assert.doesNotMatch(page({ detail: { board, runs: [] } }), /type="search"/);
+  const full = page({ detail: { board: { ...board, run_count: 3 }, runs: runs.map(r => ({ ...r, step_count: 1, commit_count: 0, added_at: '2026-12-19T00:00:00Z' })) } });
+  assert.equal(full.split('type="search"').length, 2);
+});
+
+await test('each of the five session formats drafts, seals and passes the publish gate in the browser path', async () => {
+  const fixture = name => readFile(new URL(`../../core/tests/fixtures/${name}`, import.meta.url), 'utf8');
+  const sessions = { 'history.md': (await import('../../core/tests/fixtures/session-aider.mjs')).default, 'gemini.json': await fixture('session-gemini.json'), 'completions.jsonl': await fixture('session-nexus.jsonl'), 'codex.jsonl': await fixture('session-codex.jsonl'), 'claude.jsonl': await fixture('session-claude.jsonl') };
+  const agents = [];
+  for (const [name, text] of Object.entries(sessions)) {
+    const session = await readSession(name, bytes(text), Date.UTC(2026, 11, 19));
+    const result = await draft(session, { title: 'Imported run', summary: '', literals: [] });
+    assert.equal(result.ok, true, name);
+    assert.equal((await validateBundle(JSON.parse(canonicalJson(result.bundle)))).ok, true, name);
+    assert.deepEqual(scanTraceForLeaks(result.bundle), [], name);
+    agents.push(result.bundle.sessions[0].agent);
+  }
+  assert.deepEqual(agents, ['aider', 'gemini', 'generic-jsonl', 'codex', 'claude-code']);
+});
+
+await test('a count the log left out is shown as unknown, never as zero or as a cache share', async () => {
+  const session = await readSession('history.md', bytes((await import('../../core/tests/fixtures/session-aider.mjs')).default));
+  const { bundle } = await draft(session, { title: 'Aider run', summary: '', literals: [] });
+  assert.deepEqual(bundle.sessions[0].unreportedUsage, ['calls', 'freshInputTokens', 'reasoningTokens', 'cacheReadTokens']);
+  assert.equal(recipeFacts(bundle).cached, undefined);
+  assert.doesNotMatch(sharePost(bundle, 'https://rungist.example/t/aider-0123456789abcdef'), /cache/);
+  const tiles = plain(renderToStaticMarkup(createElement(Telemetry, { bundle, index: 0, onStep() {} })));
+  assert.match(tiles, /Fresh input—/);
+  assert.match(tiles, /Cache read—not recorded by this log/);
+  assert.match(tiles, /Model calls—1 session/);
+  assert.doesNotMatch(tiles, /\d+(?:\.\d+)?% cached|0s in/);
+  const tips = html => [...html.matchAll(/<div class="col[^"]*" title="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(tips(renderToStaticMarkup(createElement(Telemetry, { bundle, index: 0, onStep() {} }))), bundle.steps.map((s, k) => `S${k + 1} · — fresh · ${s.usage.cacheReadTokens ? s.usage.cacheReadTokens : '—'} cached · ${s.usage.outputTokens} out`));
+  assert.ok(bundle.steps.some(s => s.usage.cacheReadTokens === 0) && bundle.steps.some(s => s.usage.cacheReadTokens > 0) && bundle.steps.every(s => s.usage.freshInputTokens === 0));
+  const whole = await local('codex.jsonl', sampleCodex());
+  assert.doesNotMatch(tips(renderToStaticMarkup(createElement(Telemetry, { bundle: whole, index: 0, onStep() {} }))).join('\n'), /—/);
+  const counted = { ...bundle, sessions: [{ ...bundle.sessions[0], unreportedUsage: ['calls', 'freshInputTokens'], usage: { ...bundle.sessions[0].usage, cacheReadTokens: 7500 } }] };
+  assert.match(plain(renderToStaticMarkup(createElement(Telemetry, { bundle: counted, index: 0, onStep() {} }))), /Cache read7\.5kshare unknown: input total not recorded/);
+  assert.equal(recipeFacts(counted).cached, undefined);
+});
+
+await test('a draft that still holds a private-looking value is refused with its category and place, never the value', async () => {
+  const dirty = sampleCodex().replace('Highlight the middle tier', 'Mail the owner at quiet.person@corp.example and highlight the middle tier');
+  const clean = await draft(await readSession('codex.jsonl', bytes(dirty)), { title: 'Sample run', summary: '', literals: [] });
+  assert.equal(clean.ok, true);
+  assert.doesNotMatch(canonicalJson(clean.bundle), /quiet\.person/);
+  const findings = scanTraceForLeaks({ ...clean.bundle, summary: 'Ask quiet.person@corp.example' });
+  assert.deepEqual(findings.map(f => [f.category, f.severity, f.location]), [['email', 'medium', '$.summary']]);
+  assert.doesNotMatch(describeLeaks(findings), /quiet|corp/);
+  assert.equal(describeLeaks(findings), '1 unscrubbed value: email (medium) at $.summary');
 });

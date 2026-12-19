@@ -15,7 +15,7 @@ export interface Env {
   DB: { prepare(query: string): Statement; batch<T = unknown>(statements: Statement[]): Promise<DBResult<T>[]> };
   BUCKET: {
     head(key: string): Promise<ObjectMetadata | null>;
-    get(key: string): Promise<StoredObject | null>;
+    get(key: string, options?: { range: { offset: number; length: number } }): Promise<StoredObject | null>;
     put(key: string, contents: string | Uint8Array<ArrayBuffer>, options: { onlyIf: Headers; httpMetadata: { contentType: string }; customMetadata?: Record<string, string> }): Promise<ObjectMetadata | null>;
     delete(key: string): Promise<void>;
     list(options: { limit: number }): Promise<unknown>;
