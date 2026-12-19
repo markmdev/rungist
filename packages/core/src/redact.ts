@@ -5,7 +5,7 @@ import type { RedactionReport, RunGistBundle, ToolCall } from './schema.js';
 const rules: [string, string][] = [
   ['private-key', String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`],
   ['bearer', String.raw`\b[Bb]earer\s+[A-Za-z0-9._~+/-]{8,}={0,2}`],
-  ['api-token', String.raw`\b(?:sk-(?:ant-)?|fw_|ghp_|gho_|github_pat_|xox[baprs]-|cfut_|rgm_)[A-Za-z0-9_-]{8,}`],
+  ['api-token', String.raw`\b(?:sk-(?:ant-)?|fw_|ghp_|gho_|github_pat_|xox[baprs]-|cfut_|rgm_|rgb_)[A-Za-z0-9_-]{8,}`],
   ['aws-key', String.raw`\bAKIA[0-9A-Z]{16}\b`],
   ['google-key', String.raw`\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])`],
   ['jwt', String.raw`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`],

@@ -43,3 +43,11 @@ export function makeTraceId(title: string, rootHash: string): string {
   const slug = title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '') || 'trace';
   return `${slug}-${rootHash.slice(0, 16)}`;
 }
+export function parseTraceUrl(value: string): { origin: string; id: string } | undefined {
+  let url: URL;
+  try { url = new URL(value); } catch (error) { if (error instanceof TypeError) return; throw error; }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.username || url.password || (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:'))) return;
+  const id = url.pathname.match(/^\/t\/([^/]+?)(?:\.(?:json|md))?\/?$/)?.[1];
+  return id && isTraceId(id) ? { origin: url.origin, id } : undefined;
+}
