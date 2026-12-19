@@ -1,3 +1,5 @@
+import { metric, object } from './import.js';
+import type { Measurements } from './import.js';
 import type { FileChange, RunStep, ToolCall, Usage } from '../schema.js';
 import { MAX_DIFF_BYTES, byteLength } from '../limits.js';
 import { addUsage, array, bounds, commitFromOutput, content, count, isCheckpoint, isTest, makeTool, nat, newStep, number, parsedSession, readLines, record, string, timestamp, titleFor } from './shared.js';
@@ -48,11 +50,17 @@ function patch(result: Record<string, unknown>, input: Record<string, unknown>, 
   const diff = lines.join('\n') + '\n';
   return { path: file, status, additions, deletions, ...(byteLength(diff) <= MAX_DIFF_BYTES ? { diff } : {}) };
 }
-function usageOf(value: unknown): Usage {
-  const u = record(value);
-  return { calls: 1, freshInputTokens: nat(u.input_tokens) + nat(u.cache_creation_input_tokens), cacheReadTokens: nat(u.cache_read_input_tokens), outputTokens: nat(u.output_tokens), reasoningTokens: nat(u.reasoning_tokens ?? u.reasoning_output_tokens) };
+function usageOf(value: unknown, measurements?: Measurements): Usage {
+  const u = measurements ? object(value) : record(value);
+  const fresh = nat(u.input_tokens) + nat(u.cache_creation_input_tokens), reasoning = u.reasoning_tokens ?? u.reasoning_output_tokens;
+  if (measurements) {
+    metric(u.cache_creation_input_tokens);
+    return measurements.note({ calls: 1, freshInputTokens: metric(u.input_tokens) !== undefined ? fresh : undefined,
+      cacheReadTokens: metric(u.cache_read_input_tokens), outputTokens: metric(u.output_tokens), reasoningTokens: metric(reasoning) });
+  }
+  return { calls: 1, freshInputTokens: fresh, cacheReadTokens: nat(u.cache_read_input_tokens), outputTokens: nat(u.output_tokens), reasoningTokens: nat(reasoning) };
 }
-export async function parseClaude(raw: string): Promise<ParsedSession> {
+export async function parseClaude(raw: string, measurements?: Measurements): Promise<ParsedSession> {
   const drops = new Map<string, number>();
   const rows = readLines(raw, drops, /^(?:accountUuid|organizationUuid|sessionId|requestId|agent_id)$/);
   const chain = mainChain(rows, drops);
@@ -63,7 +71,7 @@ export async function parseClaude(raw: string): Promise<ParsedSession> {
   const lastUsage = new Map<string, Record<string, unknown>>();
   for (const row of chain) {
     const msg = record(row.message);
-    if (row.type === 'assistant' && typeof msg.id === 'string' && msg.usage) lastUsage.set(msg.id, record(msg.usage));
+    if (row.type === 'assistant' && typeof msg.id === 'string' && msg.usage) lastUsage.set(msg.id, measurements ? object(msg.usage) : record(msg.usage));
     if (row.type === 'user') for (const part of array(msg.content).map(record)) {
       if (part.type === 'tool_result' && typeof part.tool_use_id === 'string') results.set(part.tool_use_id, { at: timestamp(row.timestamp) ?? times[0], part, raw: row.toolUseResult });
     }
@@ -82,13 +90,14 @@ export async function parseClaude(raw: string): Promise<ParsedSession> {
     }
     if (row.type !== 'assistant') continue;
     model ??= string(msg.model);
+    measurements?.model(msg.model, msg.routed_model);
     let s = current ?? start(at, 'milestone', 'Agent response');
     s.endedAt = s.endedAt > at ? s.endedAt : at;
     const id = string(msg.id);
     if ((id ? lastUsage.has(id) && !billed.has(id) : msg.usage)) {
-      addUsage(s.usage, usageOf(id ? lastUsage.get(id) : msg.usage));
+      addUsage(s.usage, usageOf(id ? lastUsage.get(id) : msg.usage, measurements));
       if (id) billed.add(id);
-    }
+    } else if (!id || !lastUsage.has(id)) measurements?.note({});
     const text = content(msg.content);
     if (text !== undefined) s.messages.push(text);
     for (const p of array(msg.content).map(record)) {

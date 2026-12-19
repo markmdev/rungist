@@ -1,3 +1,5 @@
+import { object, splitUsage } from './import.js';
+import type { Measurements } from './import.js';
 import { isSafeRepoUrl } from '../validate.js';
 import type { RunStep, ToolCall, Usage } from '../schema.js';
 import { addUsage, argumentsOf, bounds, commitFromOutput, content, count, isCheckpoint, isTest, makeTool, nat, newStep, number, parsedSession, readLines, record, string, timestamp, titleFor, toolFiles, zeroUsage } from './shared.js';
@@ -15,13 +17,20 @@ function backend(response: unknown): string | undefined {
     } catch (error) { if (error instanceof DOMException && error.name === 'InvalidCharacterError') continue; throw error; }
   }
 }
-function tokenUsage(p: Record<string, unknown>): Usage {
-  const u = record(p.usage ?? p.token_usage ?? p);
+function tokenUsage(p: Record<string, unknown>, measurements?: Measurements): Usage {
+  const raw = p.usage ?? p.token_usage ?? p;
+  const u = measurements ? object(raw) : record(raw);
+  const cachedTokens = u.cached_input_tokens ?? u.cache_read_input_tokens ?? record(u.input_tokens_details).cached_tokens;
+  const reasoning = u.reasoning_output_tokens ?? u.reasoning_tokens ?? record(u.output_tokens_details).reasoning_tokens;
+  if (measurements) {
+    measurements.model(p.model ?? u.model, p.routed_model ?? p.backend_model);
+    return measurements.note(splitUsage(u.input_tokens, cachedTokens, u.output_tokens, reasoning, u.calls ?? p.calls ?? 1));
+  }
   const input = nat(u.input_tokens);
-  const cached = Math.min(input, nat(u.cached_input_tokens ?? u.cache_read_input_tokens ?? record(u.input_tokens_details).cached_tokens));
-  return { calls: number(u.calls ?? p.calls) ?? 1, freshInputTokens: input - cached, cacheReadTokens: cached, outputTokens: nat(u.output_tokens), reasoningTokens: nat(u.reasoning_output_tokens ?? u.reasoning_tokens ?? record(u.output_tokens_details).reasoning_tokens) };
+  const cached = Math.min(input, nat(cachedTokens));
+  return { calls: number(u.calls ?? p.calls) ?? 1, freshInputTokens: input - cached, cacheReadTokens: cached, outputTokens: nat(u.output_tokens), reasoningTokens: nat(reasoning) };
 }
-export async function parseCodex(raw: string): Promise<ParsedSession> {
+export async function parseCodex(raw: string, measurements?: Measurements): Promise<ParsedSession> {
   const drops = new Map<string, number>();
   const backends = new Set<string>();
   const responseIds = new WeakMap<object, string>();
@@ -65,7 +74,7 @@ export async function parseCodex(raw: string): Promise<ParsedSession> {
       if (id) { if (responses.has(id)) continue; responses.add(id); }
       const opaque = backend(id);
       if (opaque) backends.add(opaque);
-      addUsage(current?.usage ?? pending, tokenUsage(p));
+      addUsage(current?.usage ?? pending, tokenUsage(p, measurements));
       if (current && at > current.endedAt) current.endedAt = at;
       continue;
     }
