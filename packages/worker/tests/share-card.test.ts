@@ -113,23 +113,46 @@ await test('hostile titles are escaped everywhere they appear', () => {
   assert.equal(escapeXml('a\u0001b\uD800c<&>"\''), 'abc&lt;&amp;&gt;&quot;&#39;');
 });
 
-await test('the README badge states the real counts and is exactly as wide as its text', () => {
-  assert.equal(badgeText(selfBuild), '19 steps · 4 commits · 96.1% cached');
-  assert.equal(badgeText({ ...selfBuild, steps: 1, commits: 0, cacheReadTokens: 0 }), '1 step');
-  assert.equal(badgeText({ ...selfBuild, steps: 1234, commits: 1 }), '1,234 steps · 1 commit · 96.1% cached');
-  for (const trace of [selfBuild, site2api, { ...selfBuild, steps: 1, commits: 0, cacheReadTokens: 0 }, { ...selfBuild, steps: 400, commits: 400 }]) {
+await test('the README badge states the real counts, names Fireworks Nexus only for a Nexus run, and is exactly as wide as its text', () => {
+  assert.equal(badgeText(selfBuild), 'Fireworks Nexus · 19 steps · 4 commits · 96.1% cached');
+  assert.equal(badgeText({ ...selfBuild, nexus: false }), '19 steps · 4 commits · 96.1% cached');
+  assert.equal(badgeText({ ...selfBuild, steps: 1, commits: 0, cacheReadTokens: 0, nexus: false }), '1 step');
+  assert.equal(badgeText({ ...site2api, steps: 1234, commits: 1 }), 'Fireworks Nexus · 1,234 steps · 1 commit · 97.4% cached');
+  for (const trace of [selfBuild, site2api, { ...selfBuild, nexus: false }, { ...selfBuild, steps: 1, commits: 0, cacheReadTokens: 0 }, { ...selfBuild, steps: 400, commits: 400 }]) {
     const svg = renderTraceBadgeSvg(trace);
     wellFormed(svg);
     const width = Number(svg.match(/^<svg[^>]* width="(\d+)" height="20"/)?.[1]), [brand, text] = texts(svg);
     assert.match(svg, /<path id="badge-r" d="/);
     assert.equal(brand.body, 'RunGist');
     assert.equal(text.body, badgeText(trace));
+    assert.equal(svg.includes('Fireworks Nexus'), trace.nexus === true);
     assert.ok(Math.abs(text.length - (textWidth(text.body, 11) + 0.2 * ([...text.body].length - 1))) < 0.11);
     const slack = width - (text.x + text.length);
     assert.ok(slack >= 8 && slack <= 11, `right padding is ${slack}`);
     assert.ok(brand.x + brand.length < text.x - 20);
     assert.equal(svg.includes('✓'), false);
+    for (const ref of hrefs(svg)) assert.ok(ids(svg).includes(ref.slice(1)), ref);
   }
+});
+
+await test('the badge emblem is cut from the root hash, so two runs with the same counts never share a badge', () => {
+  const emblem = (svg: string) => `${svg.match(/<path id="badge-r" d="([^"]+)"/)![1]} x${svg.split('<use href="#badge-r"').length - 1}`;
+  const digests = Array.from({ length: 64 }, (_, i) => Array.from({ length: 32 }, (_, k) => ((i * 37 + k * 101 + i * k) % 256).toString(16).padStart(2, '0')).join(''));
+  const badges = digests.map(rootHash => renderTraceBadgeSvg({ ...selfBuild, rootHash }));
+  assert.equal(new Set(badges).size, 64);
+  assert.ok(new Set(badges.map(emblem)).size >= 48, `${new Set(badges.map(emblem)).size} distinct emblems`);
+  for (const [i, svg] of badges.entries()) {
+    wellFormed(svg);
+    const g = sealGeometry(digests[i]);
+    assert.equal(svg.split('<use href="#badge-r"').length - 1, g.petals - 1);
+    assert.ok(svg.includes(`sha256:${digests[i].slice(0, 16)}</title>`));
+    assert.equal(texts(svg).some(text => text.body.includes(digests[i].slice(0, 8))), false);
+    assert.ok(svg.length < 7000, `${svg.length} bytes`);
+  }
+  assert.equal(renderTraceBadgeSvg(selfBuild), renderTraceBadgeSvg({ ...selfBuild }));
+  assert.notEqual(emblem(renderTraceBadgeSvg(selfBuild)), emblem(renderTraceBadgeSvg({ ...selfBuild, rootHash: site2api.rootHash })));
+  const turned = [0, 64, 128, 192].map(byte => emblem(renderTraceBadgeSvg({ ...selfBuild, rootHash: `0000${'00'.repeat(6)}${byte.toString(16).padStart(2, '0')}`.padEnd(64, '0') })));
+  assert.equal(new Set(turned).size, 4);
 });
 
 await test('the board card states the same Nexus cache share, under the same label, as the board page', () => {

@@ -8,7 +8,7 @@ import { day, num, plural } from '../lib/format.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
 import { NEXUS_SHARE_LABEL } from '@rungist/core';
 import { Cross, Plus, Search } from './icons.js';
-import { Mark, petalsOf } from './Rosette.js';
+import { Mark } from './Rosette.js';
 
 const facts = (row: Pick<BoardSummary, 'run_count' | 'commit_count' | 'nexus_fresh_input_tokens' | 'nexus_cache_read_tokens'>): string => {
   const cached = nexusShare(row);
@@ -76,7 +76,7 @@ function Run({ run, seal, removable, onOpen, onRemove }: { run: BoardRun; seal: 
         <b>{run.title}</b>
         <span>{[plural(run.step_count, 'step'), ...(run.commit_count ? [plural(run.commit_count, 'commit')] : []), ...(cached ? [`${cached} cached`] : [])].join(' · ')}</span>
       </a>
-      {seal ? <span className={`rseal ${seal}`} role="status"><Mark size={18} petals={petalsOf(run.root_hash)} />{sealLabel[seal]}</span> : <span className="rdate">{day(run.added_at)}</span>}
+      {seal ? <span className={`rseal ${seal}`} role="status"><Mark size={18} digest={run.root_hash} />{sealLabel[seal]}</span> : <span className="rdate">{day(run.added_at)}</span>}
       {removable && <button className="btn sm" onClick={() => onRemove(run)}>Remove</button>}
     </li>
   );

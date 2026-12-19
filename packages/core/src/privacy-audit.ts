@@ -47,6 +47,8 @@ function highEntropy(token: string): boolean {
 }
 
 const pathStart = /(?:^|[\s"'=\x60(,;:<>\[+|&])((?:file:\/\/|[a-z]:[\\/]|\\\\[^\\/]+[\\/]|\/(?=[^\s/*])|~[\w.-]*[\\/]|(?:\$(?:\{(?:HOME|TMPDIR)\}|HOME|TMPDIR)|%USERPROFILE%)[\\/]|(?:[\w.-]+[\\/])*\.\.[\\/]))/gim;
+// WHY: source code is full of slashes that are not paths, so in a diff only a path rooted in someone's home directory counts.
+const homeStart = /(?<![\w./\\~])((?:file:\/\/(?:localhost)?)?(?:\/(?:Users|home)\/(?=[\w.-])|[A-Za-z]:[\\/]{1,2}[Uu]sers[\\/]{1,2}(?=[\w.-]))|~[\\/](?=[\w.-]))/g;
 const spaceTail = /^(?: [\p{L}\p{N}_().+-][\p{L}\p{N}_().+\\/-]*)* [\p{L}\p{N}_().+-][\p{L}\p{N}_().+\\/-]*\.[a-z\d_-]{1,12}\b/iu;
 const boundary = /[\s\x60"'<>|,;&\])]/;
 const quote = /["'\x60]/;
@@ -61,8 +63,8 @@ function relative(path: string, root: string | undefined): string | undefined {
   if (a.startsWith(b + '/')) return './' + value.slice(base.length + 1);
 }
 type Replace = (category: LeakCategory) => string;
-function paths(text: string, root: string | undefined, hide: Replace, outsideNames?: Set<string>): string {
-  const pattern = new RegExp(pathStart);
+function paths(text: string, root: string | undefined, hide: Replace, outsideNames?: Set<string>, starts = pathStart): string {
+  const pattern = new RegExp(starts);
   let result = '', last = 0;
   for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
     const start = pattern.lastIndex - m[1].length;
@@ -120,7 +122,7 @@ export function scrubForPublisher(text: string, options: PrivacyOptions, record:
     rule === 'outside-path' ? '[OUTSIDE_WORKSPACE]' : '[REDACTED]'), code);
 }
 
-// WHY: a diff is source code, where regex literals, route strings and env lookups look like paths and assignments. Code keeps the exact-shape rules only.
+// WHY: a diff is source code, where regex literals, route strings and env lookups look like paths and assignments. Code keeps the exact-shape rules and home-directory paths only.
 function scrubPrivacyExtras(text: string, options: PrivacyOptions, record: (category: LeakCategory, replacement: string) => string, code = false): string {
   const hide = (category: LeakCategory) => record(category, '[REDACTED:' + category + ']');
   text = text.replace(authUrl, (_, scheme: string) => { hide('url-credentials'); return scheme; });
@@ -136,7 +138,7 @@ function scrubPrivacyExtras(text: string, options: PrivacyOptions, record: (cate
     return key + delimiter + placeholder + delimiter;
   });
   const namesOutside = new Set(options.sensitiveFilenames);
-  if (!code) text = paths(text, options.repoRoot, hide, namesOutside);
+  text = paths(text, options.repoRoot, hide, namesOutside, code ? homeStart : pathStart);
   const diff = /^@@ .+ @@/m.test(text);
   if (text.includes('@')) text = text.replace(email, (match: string, offset: number, source: string) => {
     // WHY: the address grammar allows a leading quote, but in a transcript it is the shell's or the prose's opening quote.

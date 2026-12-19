@@ -64,7 +64,7 @@ Other commands:
 | `rungist publish --public-prompt '<text>'` | Publishes your replacement instead of a recorded prompt. Repeat it to replace prompts in order; recorded prompts beyond the last replacement are left out. The page marks each one as edited by the publisher. |
 | `rungist publish --keep-literal '<value>'` | Leaves one automatically hidden value in place, for an account name that is also an ordinary word in your code. |
 | `rungist publish --write-trailer` | Adds a `RunGist:` entry to the Git notes ref `refs/notes/rungist`, without rewriting a commit the bundle refers to. |
-| `rungist backfill --repo . --bundle run.json --screenshots '<commit-sha>:preview.png' --videos '<commit-sha>:cut.mp4' --out updated.json` | Attaches screenshots, and clips for commits that have one, after the fact. They are labelled as rendered later. Backfill reads the commits' diffs again, so repeat any `--redact-literal` and `--keep-literal` you published with. |
+| `rungist backfill --repo . --bundle run.json --screenshots '<commit-sha>:preview.png' --videos '<commit-sha>:cut.mp4' --out updated.json` | Attaches screenshots, and clips for commits that have one, after the fact. They are labelled as rendered later. A screenshot or clip that a newer one replaces leaves the bundle unless another checkpoint still shows it. Backfill reads the commits' diffs again, so repeat any `--redact-literal` and `--keep-literal` you published with. |
 | `rungist delete "$RUNGIST_ENDPOINT/t/<trace-id>" --token '<manage-token>'` | Takes a trace down. The management token is shown once at publish. |
 
 ### Proof Boards
@@ -98,10 +98,10 @@ Every published trace has five ways out:
 | **Card** | `/t/<trace-id>/card.svg`, a 1200 × 630 card drawn by the Worker from the stored facts. `Download PNG receipt` renders it in your browser at 2400 × 1260, ready to attach to a post. |
 | **Post** | A post for X that fits the limit and quotes only numbers measured from the run. |
 | **Step link** | `/t/<trace-id>#s12` opens the run at step 12. `?step=12` works too, and the address follows you as you step. |
-| **Badge** | `[![RunGist verified](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>/badge.svg)](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>)` ![RunGist badge: 19 steps, 4 commits, 96.1% cached](docs/images/badge.svg) |
+| **Badge** | `[![RunGist verified](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>/badge.svg)](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>)` ![RunGist badge: Fireworks Nexus, 19 steps, 4 commits, 96.1% cached](docs/images/badge.svg) |
 | **For agents** | `/t/<trace-id>.md` is the same run as Markdown: paste the link into any coding agent to repeat or review the work. `/t/<trace-id>.json` is the canonical bundle. |
 
-The card and the badge never state a number the run does not hold. The cache figure appears only when the session log recorded cache reads, and Fireworks Nexus is named only when every session in the run went through it. The seal on the card is drawn from the run's root hash: its curves are set by the first bytes and its ring of 256 ticks is the hash itself, one tick per bit, so two runs never share a seal.
+The card and the badge never state a number the run does not hold. The cache figure appears only when the session log recorded cache reads, and Fireworks Nexus is named only when every session in the run went through it. The seal on the card is drawn from the run's root hash: its curves are set by the first bytes and its ring of 256 ticks is the hash itself, one tick per bit, so two runs never share a seal. The badge is 20 pixels tall, too small for that ring, so its emblem is the seal's inner rose alone: the root hash sets how many petals it has and how far it is turned, and the first 16 characters of the hash are in the badge's title.
 
 ## How Fireworks Nexus Auto powers this
 
@@ -147,9 +147,12 @@ RunGist is careful about this, because a proof product that overstates its proof
 
 ```sh
 npm ci
+npx playwright install chromium
 npm run typecheck && npm run build && npm test
 npm link --workspace @rungist/cli
 ```
+
+The suite includes browser tests: they start the Worker in-process on `127.0.0.1`, publish the showcase film to it and drive the built viewer in headless Chromium.
 
 | Package | What is in it |
 | --- | --- |

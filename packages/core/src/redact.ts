@@ -56,7 +56,8 @@ function fromFileUri(path: string): string {
     return path;
   }
 }
-const homePattern = new RegExp(String.raw`${remoteUrl}|(/(?:Users|home)/[^/\s"'\\]+/|[A-Za-z]:\\Users\\[^\\\s"']+\\)`, 'gi');
+// WHY: the match is case-sensitive, so a route such as /users/42/posts is left as the source wrote it.
+const homePattern = new RegExp(String.raw`${remoteUrl}|(/(?:Users|home)/[^/\s"'\\]+/|[A-Za-z]:\\[Uu]sers\\[^\\\s"']+\\)`, 'g');
 const system = ['/usr/bin', '/bin', '/opt/homebrew', '/dev/null'];
 function normalize(path: string): string {
   if (path.startsWith('/')) path = path.replaceAll('\\ ', ' ');

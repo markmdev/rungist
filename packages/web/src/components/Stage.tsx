@@ -119,6 +119,9 @@ export function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; in
   // WHY: a log can record its cache reads without the input total, so the count is known while the share is not.
   const cacheKnown = !bundle.sessions.some(s => s.unreportedUsage?.includes('cacheReadTokens')), timed = !bundle.sessions.some(s => s.timeSource);
   const max = Math.max(1, ...bundle.steps.map(s => inputTokens(s.usage) + s.usage.outputTokens)), h = (n: number) => `${n / max * 100}%`;
+  // WHY: a zero from a log that left this count out of some records is not a measurement, so the tooltip says it is unknown.
+  const lost = bundle.sessions.map(s => unreportedUsage([s]));
+  const said = (s: RunStep, key: 'freshInputTokens' | 'cacheReadTokens' | 'outputTokens') => s.usage[key] === 0 && lost[s.session]?.includes(key) ? '—' : short(s.usage[key]);
   return (
     <div className="tele">
       <NexusCard bundle={bundle} />
@@ -130,7 +133,7 @@ export function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; in
       </div>
       <div className={`chart ${bundle.steps.length > 24 ? 'dense' : ''}`}>
         <div className="chart-h"><span><b>Tokens per step</b>{missing.length ? '' : ` · whole run ${short(inputTokens(run) + run.outputTokens)}`}</span><span><span className="key"><i className="fr" />fresh input</span><span className="key"><i className="ca" />cache read</span><span className="key"><i className="ou" />output</span></span></div>
-        <div className="cols">{bundle.steps.map((s, k) => <div key={k} className={`col ${k === index ? 'on' : ''}`} title={`${sLabel(k)} · ${short(s.usage.freshInputTokens)} fresh · ${short(s.usage.cacheReadTokens)} cached · ${short(s.usage.outputTokens)} out`}><i className="ou" style={{ height: h(s.usage.outputTokens) }} /><i className="fr" style={{ height: h(s.usage.freshInputTokens) }} /><i className="ca" style={{ height: h(s.usage.cacheReadTokens) }} /></div>)}</div>
+        <div className="cols">{bundle.steps.map((s, k) => <div key={k} className={`col ${k === index ? 'on' : ''}`} title={`${sLabel(k)} · ${said(s, 'freshInputTokens')} fresh · ${said(s, 'cacheReadTokens')} cached · ${said(s, 'outputTokens')} out`}><i className="ou" style={{ height: h(s.usage.outputTokens) }} /><i className="fr" style={{ height: h(s.usage.freshInputTokens) }} /><i className="ca" style={{ height: h(s.usage.cacheReadTokens) }} /></div>)}</div>
         <div className="col-l">{bundle.steps.map((_, k) => <span key={k} className={k === index ? 'on' : ''}>{sLabel(k)}</span>)}</div>
       </div>
       <div className="card">

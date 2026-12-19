@@ -98,7 +98,7 @@ function label(x: number, y: number, text: string, { size, fill, weight = 400, f
 const labelWidth = (text: string, { size, weight = 400, family = 'sans', tracking = 0 }: Pick<TextOptions, 'size' | 'weight' | 'family' | 'tracking'>): number =>
   family === 'mono' ? monoWidth(text, size, tracking) - tracking : textWidth(text, size, weight >= 600) + tracking * ([...text].length - 1);
 
-const mark = (x: number, y: number, size: number, id: string): string => `<g transform="translate(${r(x + size / 2)} ${r(y + size / 2)}) scale(${(size / (SEAL_EXTENT * 2)).toFixed(4)})">${sealMarkSvg(id)}</g>`;
+const mark = (x: number, y: number, size: number, id: string, digest?: string): string => `<g transform="translate(${r(x + size / 2)} ${r(y + size / 2)}) scale(${(size / (SEAL_EXTENT * 2)).toFixed(4)})">${sealMarkSvg(id, digest)}</g>`;
 
 // WHY: the backdrop is two soft lights on obsidian with instrument arcs at the edges, the same studio the launch film was rendered in.
 function frame(): string {
@@ -206,18 +206,18 @@ export const renderIconSvg = (): string => `<svg xmlns="http://www.w3.org/2000/s
 
 export function badgeText(trace: TraceCard): string {
   const share = cachedShare(trace.freshInputTokens, trace.cacheReadTokens);
-  return [count(trace.steps, 'step'), ...(trace.commits > 0 ? [count(trace.commits, 'commit')] : []), ...(share ? [`${share} cached`] : [])].join(' · ');
+  return [...(trace.nexus ? ['Fireworks Nexus'] : []), count(trace.steps, 'step'), ...(trace.commits > 0 ? [count(trace.commits, 'commit')] : []), ...(share ? [`${share} cached`] : [])].join(' · ');
 }
 export function renderTraceBadgeSvg(trace: TraceCard): string {
-  const text = badgeText(trace), size = 11, brand = 'RunGist';
+  const text = badgeText(trace), size = 11, brand = 'RunGist', name = escapeXml(`RunGist verified: ${text} · sha256:${trace.rootHash.slice(0, 16)}`);
   const brandWidth = textWidth(brand, size, true) + 0.2 * (brand.length - 1), textW = textWidth(text, size) + 0.2 * ([...text].length - 1);
   const left = Math.ceil(7 + 12 + 5 + brandWidth + 7), right = Math.ceil(8 + 9 + 5 + textW + 9), width = left + right;
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20" viewBox="0 0 ${width} 20" role="img" aria-label="RunGist verified: ${escapeXml(text)}"><title>RunGist verified: ${escapeXml(text)}</title>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20" viewBox="0 0 ${width} 20" role="img" aria-label="${name}"><title>${name}</title>`,
     `<rect width="${width}" height="20" rx="4" fill="${BG}"/>`,
     `<path d="M${left} 0h${right - 4}a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4h-${right - 4}z" fill="#18181C"/>`,
     `<rect x=".5" y=".5" width="${width - 1}" height="19" rx="3.5" fill="none" stroke="#FFFFFF" stroke-opacity=".16"/>`,
-    mark(6, 3, 14, 'badge'),
+    mark(6, 3, 14, 'badge', trace.rootHash),
     label(24, 14, brand, { size, fill: TEXT, weight: 700, tracking: 0.2 }),
     `<path d="M${left + 8.5} 10.3l2.6 2.6 5-5.6" fill="none" stroke="${ACCENT}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,
     label(left + 22, 14, text, { size, fill: '#D6D6DB', tracking: 0.2 }),

@@ -5,7 +5,7 @@ import type { RunGistBundle } from '@rungist/core';
 import { attachTrace, BOARD_KEY, boardKeys, boardSlug, publishErrors, publishTrace } from '../lib/api.js';
 import type { BoardTarget, Published } from '../lib/api.js';
 import { num, plural } from '../lib/format.js';
-import { Drafting, readSession, scrubPreview } from '../lib/importer.js';
+import { Drafting, publishable, readSession, scrubPreview } from '../lib/importer.js';
 import type { LocalSession, ScrubSide } from '../lib/importer.js';
 import { agentName } from '../lib/model.js';
 import { SAMPLE_SUMMARY, sampleClaude, sampleCodex } from '../lib/samples.js';
@@ -59,16 +59,17 @@ const OTHER = '\u0000other';
 interface ReviewProps { local: LocalSession; board: string | undefined; onReset: () => void; onPreview: (bundle: RunGistBundle) => void; onPublished: (trace: Published) => void }
 function Review({ local, board, onReset, onPreview, onPublished }: ReviewProps) {
   const [drafting] = useState(() => new Drafting(local)), [held] = useState(() => boardKeys.list());
-  const { title, summary, literals, prompt, basePrompt, result } = useSyncExternalStore(drafting.subscribe, drafting.snapshot);
+  const state = useSyncExternalStore(drafting.subscribe, drafting.snapshot), { title, summary, literals, prompt, basePrompt, result } = state;
   const [sending, setSending] = useState(false), [failure, setFailure] = useState<string>();
   const [target, setTarget] = useState(() => !board ? '' : held.some(b => b.slug === board) ? board : OTHER), [slug, setSlug] = useState(board ?? ''), [key, setKey] = useState('');
-  const bundle = result?.ok ? result.bundle : undefined, session = local.parsed.session;
+  const shown = result?.ok ? result.bundle : undefined, bundle = publishable(state), session = local.parsed.session;
   const shownPrompt = prompt ?? (result?.ok && result.promptStep >= 0 ? result.bundle.steps[result.promptStep].prompt ?? '' : '');
   const edited = prompt !== undefined && prompt !== basePrompt;
   const typed = boardSlug(slug), onBoard: BoardTarget | undefined = target === '' ? undefined : target === OTHER ? (typed && BOARD_KEY.test(key.trim()) ? { slug: typed, key: key.trim() } : undefined) : held.find(b => b.slug === target);
   const ready = !!bundle && (target === '' || !!onBoard);
-  const rows = bundle ? scrubPreview(local, bundle) : [];
+  const rows = shown ? scrubPreview(local, shown) : [];
   const publish = async () => {
+    const bundle = publishable(drafting.snapshot());
     if (!bundle || !ready) return;
     setSending(true); setFailure(undefined);
     const offline = (error: unknown) => { if (error instanceof TypeError) return { ok: false as const, status: 0, code: 'NETWORK' }; throw error; };
@@ -87,11 +88,11 @@ function Review({ local, board, onReset, onPreview, onPublished }: ReviewProps) 
       <label className="field"><span>Title</span><input value={title} maxLength={120} onChange={e => drafting.edit({ title: e.target.value })} /></label>
       <label className="field"><span>Summary</span><input value={summary} maxLength={240} placeholder="One line on what this run built" onChange={e => drafting.edit({ summary: e.target.value })} /></label>
     </div>
-    {bundle ? (
-      <section className="scrub" aria-label="Scrubbed in this tab">
-        <h4>Scrubbed in this tab<span>{scrubLine(traceFacts(bundle))}</span></h4>
+    {shown ? (
+      <section className="scrub" aria-label="Scrubbed in this tab" aria-busy={!bundle}>
+        <h4>Scrubbed in this tab<span>{bundle ? scrubLine(traceFacts(bundle)) : 'Scrubbing your edit…'}</span></h4>
         {rows.length > 0 && <ul>{rows.map((row, k) => <li key={k}><em>{row.where}</em><Side side={row.before} kind="del" /><Side side={row.after} kind="ins" /></li>)}</ul>}
-        <details><summary>Every rule and count</summary><Counts report={bundle.redaction} /></details>
+        <details><summary>Every rule and count</summary><Counts report={shown.redaction} /></details>
       </section>
     ) : result && !result.ok ? <p className="alert" role="alert">{parseErrors[result.error] ?? `This session cannot be published as it is (${result.error}).`}{result.detail && <small>{result.detail}</small>}</p> : <div className="scrub"><h4>Scrubbing…</h4></div>}
     <details className="edits">
@@ -116,7 +117,7 @@ function Review({ local, board, onReset, onPreview, onPublished }: ReviewProps) 
     <div className="modal-f">
       <button className="btn" onClick={onReset}>Choose another file</button>
       <span className="row flush">
-        <button className="btn" disabled={!bundle} onClick={() => bundle && onPreview(bundle)}>Preview in viewer</button>
+        <button className="btn" disabled={!bundle} onClick={() => { const current = publishable(drafting.snapshot()); if (current) onPreview(current); }}>Preview in viewer</button>
         <button className="btn solid" disabled={!ready || sending} onClick={() => void publish()}>{sending ? 'Publishing…' : target === '' ? 'Publish unlisted link' : 'Publish to board'}</button>
       </span>
     </div>

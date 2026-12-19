@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { canonicalJson, computeRootHash, githubCommitStatus, githubCommitUrl, isTraceId, makeTraceId, matchPullRequest, MAX_BUNDLE_BYTES, MAX_VIDEO_BYTES, newStep, parsePullRequestUrl, parseTraceUrl, pullRequestCommitsApiUrl, redactBundle, renderPrComment, validateBundle } from '@rungist/core';
+import { canonicalJson, computeRootHash, githubCommitStatus, githubCommitUrl, isTraceId, makeTraceId, matchPullRequest, MAX_BUNDLE_BYTES, MAX_VIDEO_BYTES, mediaPath, newStep, parsePullRequestUrl, parseTraceUrl, pullRequestCommitsApiUrl, redactBundle, renderPrComment, validateBundle } from '@rungist/core';
 import type { RunGistBundle } from '@rungist/core';
 import { assetFrom, storage, storeAsset } from './assets.js';
 import type { Checkpoint } from './assets.js';
@@ -108,7 +108,7 @@ async function loadTrace(source: string): Promise<{ bundle: RunGistBundle; id: s
   if (/^https?:\/\//i.test(source)) {
     const parts = traceParts(urlOf(source));
     const body = await limitedText(await request(parts.json));
-    const result = await validateBundle(JSON.parse(body), { getAsset: hash => remoteAsset(new URL(`/a/${hash}`, parts.json)) });
+    const result = await validateBundle(JSON.parse(body), { getAsset: (_, asset) => remoteAsset(new URL(mediaPath(parts.id, asset), parts.json)) });
     if (!result.ok) throw new CliError(`Remote bundle verification failed: ${result.error}.`);
     if (canonicalJson(result.bundle) !== body) throw new CliError('Remote bundle failed canonical/provenance verification.');
     return { bundle: result.bundle, id: parts.id, url: new URL(`/t/${parts.id}`, parts.json).href };
@@ -179,9 +179,7 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
       const asset = await assetFrom(entry.slice(colon + 1));
       await storeAsset(await storage(repo, true), asset);
       if (!bundle.assets.some(a => a.sha256 === asset.descriptor.sha256)) bundle.assets.push(asset.descriptor);
-      const oldAsset = step.checkpoint?.asset;
       step.checkpoint = { ...step.checkpoint, capturedBy: 'backfill', asset: asset.descriptor.sha256 };
-      if (oldAsset && !bundle.steps.some(s => s.checkpoint?.asset === oldAsset)) bundle.assets = bundle.assets.filter(a => a.sha256 !== oldAsset);
     }
     for (const entry of o.videos?.split(',') ?? []) {
       const colon = entry.indexOf(':'), commit = colon > 0 ? commitInfo(repo, entry.slice(0, colon)) : undefined;
@@ -192,6 +190,9 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
       if (!bundle.assets.some(a => a.sha256 === clip.descriptor.sha256)) bundle.assets.push(clip.descriptor);
       step.checkpoint.video = clip.descriptor.sha256;
     }
+    // WHY: a file that no checkpoint shows any more is not part of the run, and publishing would upload it anyway.
+    const shown = new Set(bundle.steps.flatMap(s => [s.checkpoint?.asset, s.checkpoint?.video]));
+    bundle.assets = bundle.assets.filter(a => shown.has(a.sha256));
     bundle.assets.sort((a, b) => a.sha256.localeCompare(b.sha256));
     bundle.steps.sort((a, b) => a.startedAt.localeCompare(b.startedAt)).forEach((s, i) => { s.index = i; });
     attachGit(repo, bundle.steps, new Map(bundle.sessions.flatMap((s, i) => s.repo ? [[i, s.repo.startCommit]] : [])));

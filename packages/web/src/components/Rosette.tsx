@@ -1,5 +1,5 @@
 import { useId, useMemo } from 'react';
-import { BRAND_PETALS, SEAL_EXTENT, sealGeometry, sealMarkSvg, sealSvg } from '@rungist/core';
+import { SEAL_EXTENT, sealGeometry, sealMarkSvg, sealSvg } from '@rungist/core';
 
 const VIEW = `${-SEAL_EXTENT} ${-SEAL_EXTENT} ${SEAL_EXTENT * 2} ${SEAL_EXTENT * 2}`;
 export type SealState = 'checking' | 'sealed' | 'void' | 'quiet';
@@ -13,8 +13,8 @@ export function Rosette({ digest, size, state = 'sealed' }: { digest: string; si
   return <svg className={`rosette ${state}`} width={size} height={size} viewBox={VIEW} role="img" aria-label={`${spoken[state]}. Drawn from sha256:${digest}`} dangerouslySetInnerHTML={{ __html: markup }} />;
 }
 
-export const petalsOf = (digest: string | undefined): number => digest && /^[a-f0-9]{64}$/.test(digest) ? sealGeometry(digest).petals : BRAND_PETALS;
-export function Mark({ size = 22, petals = BRAND_PETALS }: { size?: number; petals?: number }) {
-  const id = scoped(useId()), markup = useMemo(() => sealMarkSvg(id, petals), [id, petals]);
+// WHY: with a run's root hash the mark is that run's own rose, the same one its README badge carries; without one it is the brand mark.
+export function Mark({ size = 22, digest }: { size?: number; digest?: string | undefined }) {
+  const id = scoped(useId()), markup = useMemo(() => sealMarkSvg(id, digest !== undefined && /^[a-f0-9]{64}$/.test(digest) ? digest : undefined), [id, digest]);
   return <svg className="mark" width={size} height={size} viewBox={VIEW} aria-hidden="true" dangerouslySetInnerHTML={{ __html: markup }} />;
 }

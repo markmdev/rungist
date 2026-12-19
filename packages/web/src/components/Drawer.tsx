@@ -8,7 +8,7 @@ import { cumulativeTree, failed, hasAnyChanges, safeRepoUrl, sourceLabel, stepMs
 import type { Proof } from '../lib/proof.js';
 import { Diff, Prose } from './Code.js';
 import { Branch, Cross, Ring, Warn } from './icons.js';
-import { Mark, petalsOf, Rosette } from './Rosette.js';
+import { Mark, Rosette } from './Rosette.js';
 import { Telemetry, Waterfall } from './Stage.js';
 
 export type Tab = 'changed' | 'tools' | 'telemetry' | 'agents' | 'proof';
@@ -114,7 +114,7 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
     </figure>}
     <div className="states">
       <div className={`state ${!settled || local ? '' : proof.ok ? 'ok' : 'void'}`}>
-        <Mark size={16} petals={petalsOf(chain?.root)} />
+        <Mark size={16} digest={chain?.root} />
         {!done ? <b>Recomputing…</b> : local ? <b>Not published yet</b> : proof.ok === undefined ? <b>Verifying {kind}s…</b> : proof.ok ? <b>Unaltered<em>sha256:{shortHash(chain.root)}</em></b> : <b>VOID · {broken}</b>}
         <p>{!done ? 'Hashing every step in this browser with crypto.subtle.' : local ? 'The step chain is sealed in this tab. The link hash is minted by the server when you publish.'
           : proof.ok === undefined ? `The step hashes match. Downloading ${plural(bundle.assets.length, 'image')} to check each against its SHA-256.`
@@ -177,6 +177,8 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
   </>;
 }
 
+// WHY: on a phone the strip is wider than the screen, so the tab the drawer opens on can start half off its edge.
+const showTab = (tab: HTMLButtonElement | null): void => { tab?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); };
 interface Props { proof: Proof; id: string | undefined; local: boolean; index: number; call: number; tab: Tab; onTab: (tab: Tab) => void; onStep: (step: number) => void; onClose: () => void; onCopy: (text: string, toast: string) => void }
 export function Drawer({ proof, id, local, index, call, tab, onTab, onStep, onClose, onCopy }: Props) {
   const bundle = proof.bundle;
@@ -184,7 +186,7 @@ export function Drawer({ proof, id, local, index, call, tab, onTab, onStep, onCl
     <div className="veil" onClick={onClose} />
     <aside className="drawer" role="dialog" aria-label="Inspector">
       <div className="drawer-h">
-        <div className="tabs" role="tablist" aria-label="Details">{tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => onTab(key)}>{label}</button>)}</div>
+        <div className="tabs" role="tablist" aria-label="Details">{tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} ref={tab === key ? showTab : undefined} onClick={() => onTab(key)}>{label}</button>)}</div>
         <button className="x" aria-label="Close inspector" onClick={onClose}><Cross /></button>
       </div>
       <div className="panel">

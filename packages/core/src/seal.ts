@@ -88,10 +88,11 @@ export function sealSvg(g: SealGeometry, { id, quiet = false, sweep = false }: S
   ].join('');
 }
 
-export function sealMarkSvg(id: string, petals = BRAND_PETALS): string {
-  const paint = ink(id, -0.95, false, false);
+// WHY: at badge size only the rose survives, so a run's mark takes its petal count, turn and light from the root hash and the brand mark keeps seven petals.
+export function sealMarkSvg(id: string, digest?: string): string {
+  const { petals, roseTurn, light } = digest === undefined ? { petals: BRAND_PETALS, roseTurn: 0, light: -0.95 } : sealGeometry(digest), paint = ink(id, light, false, false);
   return [
-    '<defs>', paint.defs, `<path id="${id}-r" d="${roseSector(petals, 5, 0)}"/>`,
+    '<defs>', paint.defs, `<path id="${id}-r" d="${roseSector(petals, 5, roseTurn)}"/>`,
     `<mask id="${id}-cut" maskUnits="userSpaceOnUse" ${box}><g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" transform="scale(2.2)"><g stroke-width="1.5">${copies(`${id}-r`, petals - 1)}</g><circle r="44.2" stroke-width="1.1"/></g></mask>`,
     '</defs>', `<g mask="url(#${id}-cut)">${paint.fill}</g>`,
   ].join('');

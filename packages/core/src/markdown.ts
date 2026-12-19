@@ -1,3 +1,4 @@
+import { measuredUsage, unreportedUsage, usageKeys } from './facts.js';
 import { excerpt, toolFiles } from './parsers/shared.js';
 import type { RunGistBundle } from './schema.js';
 
@@ -7,8 +8,8 @@ export function renderMarkdown(bundle: RunGistBundle): string {
   const lines = [UNTRUSTED_HEADER, '', `# ${cell(bundle.title)}`, '', cell(bundle.summary), '', '## Sessions', '',
     '| Session | Agent | Provider | Requested model | Calls | Fresh input | Cache read | Output | Reasoning |', '| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |'];
   for (const [i, s] of bundle.sessions.entries()) {
-    const u = s.usage;
-    lines.push(`| ${i + 1} | ${s.agent} | ${cell(s.provider)} | ${cell(s.requestedModel)} | ${u.calls} | ${u.freshInputTokens} | ${u.cacheReadTokens} | ${u.outputTokens} | ${u.reasoningTokens} |`);
+    const u = measuredUsage([s]), unknown = unreportedUsage([s]);
+    lines.push(`| ${i + 1} | ${s.agent} | ${cell(s.provider)} | ${cell(s.requestedModel)} | ${usageKeys.map(key => unknown.includes(key) ? '—' : u[key]).join(' | ')} |`);
   }
   lines.push('', '## Steps', '', '| Step | Kind | Title | Details | Commit |', '| ---: | --- | --- | --- | --- |');
   for (const s of bundle.steps) {

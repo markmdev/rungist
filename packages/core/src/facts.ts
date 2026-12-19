@@ -35,7 +35,7 @@ export function scrubFacts(report: RedactionReport): ScrubFacts {
   };
 }
 
-const usageKeys = ['calls', 'freshInputTokens', 'cacheReadTokens', 'outputTokens', 'reasoningTokens'] as const;
+export const usageKeys = ['calls', 'freshInputTokens', 'cacheReadTokens', 'outputTokens', 'reasoningTokens'] as const;
 type Measured = Pick<SourceSession, 'usage' | 'unreportedUsage' | 'inputTokens'>;
 // WHY: some logs leave a count out. An omitted count is unknown, never zero, and the input split is only known when both halves are.
 export function unreportedUsage(sessions: readonly Measured[]): (keyof Usage)[] {

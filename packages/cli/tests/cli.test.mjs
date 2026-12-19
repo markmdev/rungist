@@ -1,19 +1,27 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson, makeTraceId, renderMarkdown, sha256 } from '@rungist/core';
+import { listen, memory } from '../../worker/dist/tests/harness.js';
 
 const run = promisify(execFile);
 const bin = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
 const png = fileURLToPath(new URL('../../core/tests/fixtures/tiny.png', import.meta.url));
 const mp4 = fileURLToPath(new URL('../../core/tests/fixtures/tiny.mp4', import.meta.url));
+const blue = fileURLToPath(new URL('../../core/tests/fixtures/tiny-blue.mp4', import.meta.url));
+const seed = fileURLToPath(new URL('../../../scripts/seed-showcase.mjs', import.meta.url));
 const invoke = (repo, ...args) => run(process.execPath, [bin, ...args], { cwd: repo });
+async function worker(t) {
+  const { env, objects, db } = memory(), server = await listen(env);
+  t.after(async () => { await server.close(); db.close(); });
+  return { origin: server.origin, objects };
+}
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 const jsonl = (path, rows) => writeFile(path, rows.map(x => JSON.stringify(x)).join('\n'));
 async function setup(t) {
@@ -328,4 +336,52 @@ await test('a clip checkpoint travels with its poster, prompts are replaced in o
   assert.equal(JSON.parse(await readFile(kept, 'utf8')).steps[0].prompt, `Please ${name} the frame`);
   await invoke(repo, 'publish', said, '--title', 'Said', '--dry-run', '--out', kept, '--keep-literal', name, '--redact-literal', name);
   assert.equal(JSON.parse(await readFile(kept, 'utf8')).steps[0].prompt, 'Please [REDACTED] the frame');
+});
+
+await test('backfill drops a replaced clip from the bundle unless another step still plays it, so the old cut is never uploaded', async t => {
+  const { repo, code, sha } = await setup(t);
+  await writeFile(join(repo, 'app.txt'), 'recut\n'); git(repo, 'commit', '-qam', 'recut the scene');
+  const second = git(repo, 'rev-parse', 'HEAD');
+  const still = await sha256(await readFile(png)), old = await sha256(await readFile(mp4)), recut = await sha256(await readFile(blue));
+  const plain = join(repo, 'plain.json'), shared = join(repo, 'shared.json'), half = join(repo, 'half.json'), done = join(repo, 'done.json');
+  const read = async path => { const b = JSON.parse(await readFile(path, 'utf8')); return { assets: b.assets.map(a => a.sha256).sort(), cuts: b.steps.filter(s => s.checkpoint).map(s => [s.commit.sha, s.checkpoint.asset, s.checkpoint.video]) }; };
+  const backfill = (from, to, ...flags) => invoke(repo, 'backfill', '--repo', repo, '--bundle', from, '--out', to, ...flags);
+  await invoke(repo, 'publish', code, '--title', 'Recut', '--dry-run', '--out', plain);
+  await backfill(plain, shared, '--screenshots', `${sha}:${png},${second}:${png}`, '--videos', `${sha}:${mp4},${second}:${mp4}`);
+  assert.deepEqual(await read(shared), { assets: [still, old].sort(), cuts: [[sha, still, old], [second, still, old]] });
+
+  await backfill(shared, half, '--videos', `${sha}:${blue}`);
+  assert.deepEqual(await read(half), { assets: [still, old, recut].sort(), cuts: [[sha, still, recut], [second, still, old]] });
+  await backfill(half, done, '--videos', `${second}:${blue}`);
+  assert.deepEqual(await read(done), { assets: [still, recut].sort(), cuts: [[sha, still, recut], [second, still, recut]] });
+  assert.match((await invoke(repo, 'verify', done)).stdout, /Verified/);
+
+  const fixture = join(repo, 'fixture'), { origin, objects } = await worker(t);
+  await mkdir(join(fixture, 'media'), { recursive: true });
+  await copyFile(done, join(fixture, 'bundle.json'));
+  for (const [name, path] of [['poster.png', png], ['first-cut.mp4', mp4], ['recut.mp4', blue]]) await copyFile(path, join(fixture, 'media', name));
+  const seeded = await run(process.execPath, [seed, '--endpoint', origin, '--fixture', fixture]);
+  assert.match(seeded.stdout, /2 media files/); assert.doesNotMatch(seeded.stdout, /first-cut/);
+  assert.deepEqual([...objects.keys()].filter(key => key.startsWith('assets/')).sort(), [still, recut].sort().map(hash => `assets/${hash}`));
+  const url = seeded.stdout.match(/^http:\/\/127\.0\.0\.1:\d+\/t\/[a-z0-9-]+$/m)[0];
+  assert.deepEqual(await Promise.all([recut, old].map(async hash => (await fetch(`${url}/media/${hash}`)).status)), [200, 404]);
+  assert.match((await invoke(repo, 'verify', url)).stdout, /^Verified \d+ steps\nrootHash: [a-f0-9]{64}\n$/);
+});
+
+await test('verify and pr-comment recompute a published run whose checkpoints are clips, and catch a clip that was swapped', async t => {
+  const { repo } = await setup(t), { origin, objects } = await worker(t);
+  const seeded = await run(process.execPath, [seed, '--endpoint', origin]);
+  assert.match(seeded.stdout, /6 steps · 6 media files/);
+  const url = seeded.stdout.match(/^http:\/\/127\.0\.0\.1:\d+\/t\/[a-z0-9-]+$/m)[0];
+  const verified = await invoke(repo, 'verify', url);
+  assert.match(verified.stdout, /^Verified 6 steps\nrootHash: [a-f0-9]{64}\n$/);
+  assert.match((await invoke(repo, 'verify', `${url}.json`)).stdout, /^Verified 6 steps\n/);
+  const receipt = await invoke(repo, 'pr-comment', url);
+  assert.ok(receipt.stdout.startsWith('<!-- rungist-receipt -->\n### RunGist receipt · Unaltered\n'));
+  assert.ok(receipt.stdout.includes(`**[Replay Agent Run](${url})**`));
+  assert.match(receipt.stdout, /and the root matches the link/);
+
+  const film = [...objects.entries()].find(([, object]) => object.httpMetadata.contentType === 'video/mp4');
+  objects.set(film[0], { ...film[1], bytes: film[1].bytes.map((byte, i) => i === film[1].bytes.length - 1 ? byte ^ 1 : byte) });
+  for (const command of ['verify', 'pr-comment']) await assert.rejects(invoke(repo, command, url), { code: 1, stdout: '', stderr: /Remote bundle verification failed: INVALID_ASSET/ });
 });

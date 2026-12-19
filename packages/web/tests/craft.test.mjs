@@ -7,7 +7,7 @@ import { Clip } from '../dist/components/Clip.js';
 import { CompactionRail } from '../dist/components/Compaction.js';
 import { Flagships, flagshipFacts, shortTitle } from '../dist/components/Flagships.js';
 import { RecipeView } from '../dist/components/RecipeView.js';
-import { Mark, Rosette, petalsOf } from '../dist/components/Rosette.js';
+import { Mark, Rosette } from '../dist/components/Rosette.js';
 import { Stage } from '../dist/components/Stage.js';
 import { compaction } from '../dist/lib/compaction.js';
 import { clipUrl, reel, units } from '../dist/lib/model.js';
@@ -111,8 +111,10 @@ await test('the live seal is the same rosette as the card, drawn without inline 
     assert.equal(html.includes('rs-sweep'), state !== 'quiet');
   }
   assert.notEqual(renderToStaticMarkup(createElement(Rosette, { digest: ROOT, size: 96 })).match(/<path id="[^"]+-a" d="([^"]+)"/)[1], renderToStaticMarkup(createElement(Rosette, { digest: 'ab'.repeat(32), size: 96 })).match(/<path id="[^"]+-a" d="([^"]+)"/)[1]);
-  assert.equal(petalsOf(ROOT), g.petals); assert.equal(petalsOf(undefined), 7); assert.equal(petalsOf('nope'), 7);
-  const mark = renderToStaticMarkup(createElement(Mark, { size: 24 }));
+  const uses = html => html.split('<use href="#').length - 1;
+  const mark = renderToStaticMarkup(createElement(Mark, { size: 24 })), own = renderToStaticMarkup(createElement(Mark, { size: 24, digest: ROOT }));
+  assert.equal(uses(own), g.petals - 1); assert.equal(uses(mark), 6); assert.equal(uses(renderToStaticMarkup(createElement(Mark, { size: 24, digest: 'nope' }))), 6);
+  assert.notEqual(own.replace(/rs\w+/g, ''), renderToStaticMarkup(createElement(Mark, { size: 24, digest: 'ab'.repeat(32) })).replace(/rs\w+/g, ''));
   assert.match(mark, /^<svg class="mark" width="24" height="24" viewBox="-104 -104 208 208" aria-hidden="true">/);
   assert.doesNotMatch(mark, /style=|<rect[^>]*rx=/);
 });

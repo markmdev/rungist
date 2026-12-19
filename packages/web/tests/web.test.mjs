@@ -612,6 +612,11 @@ await test('a count the log left out is shown as unknown, never as zero or as a 
   assert.match(tiles, /Cache read—not recorded by this log/);
   assert.match(tiles, /Model calls—1 session/);
   assert.doesNotMatch(tiles, /\d+(?:\.\d+)?% cached|0s in/);
+  const tips = html => [...html.matchAll(/<div class="col[^"]*" title="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(tips(renderToStaticMarkup(createElement(Telemetry, { bundle, index: 0, onStep() {} }))), bundle.steps.map((s, k) => `S${k + 1} · — fresh · ${s.usage.cacheReadTokens ? s.usage.cacheReadTokens : '—'} cached · ${s.usage.outputTokens} out`));
+  assert.ok(bundle.steps.some(s => s.usage.cacheReadTokens === 0) && bundle.steps.some(s => s.usage.cacheReadTokens > 0) && bundle.steps.every(s => s.usage.freshInputTokens === 0));
+  const whole = await local('codex.jsonl', sampleCodex());
+  assert.doesNotMatch(tips(renderToStaticMarkup(createElement(Telemetry, { bundle: whole, index: 0, onStep() {} }))).join('\n'), /—/);
   const counted = { ...bundle, sessions: [{ ...bundle.sessions[0], unreportedUsage: ['calls', 'freshInputTokens'], usage: { ...bundle.sessions[0].usage, cacheReadTokens: 7500 } }] };
   assert.match(plain(renderToStaticMarkup(createElement(Telemetry, { bundle: counted, index: 0, onStep() {} }))), /Cache read7\.5kshare unknown: input total not recorded/);
   assert.equal(recipeFacts(counted).cached, undefined);

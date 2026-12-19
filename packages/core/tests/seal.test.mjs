@@ -61,6 +61,12 @@ await test('the brand mark is the rose alone, and a digest prints as two rows of
   const mark = sealMarkSvg('m');
   assert.equal((mark.match(/<use href="#m-r"/g) ?? []).length, BRAND_PETALS - 1);
   assert.ok(mark.length < 8000 && !mark.includes('rs-t'));
-  assert.notEqual(sealMarkSvg('m', 5), mark);
+  const own = sealMarkSvg('m', film), g = sealGeometry(film);
+  assert.equal((own.match(/<use href="#m-r"/g) ?? []).length, g.petals - 1);
+  assert.notEqual(own, mark);
+  assert.notEqual(own, sealMarkSvg('m', flip(film, 71)));
+  assert.equal(own, sealMarkSvg('m', flip(film, 255)));
+  assert.ok(own.length < 8000 && !/NaN|Infinity/.test(own));
+  assert.throws(() => sealMarkSvg('m', 'nope'), TypeError);
   assert.deepEqual(digestRows(film), [film.slice(0, 32), film.slice(32)]);
 });

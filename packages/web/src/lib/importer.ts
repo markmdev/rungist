@@ -105,20 +105,21 @@ export function scrubPreview(local: LocalSession, bundle: RunGistBundle, limit =
   return rows.slice(0, limit);
 }
 
-export interface DraftState { title: string; summary: string; literals: string; prompt: string | undefined; basePrompt: string | undefined; result: Draft | undefined }
+export interface DraftState { title: string; summary: string; literals: string; prompt: string | undefined; basePrompt: string | undefined; result: Draft | undefined; revision: number; drafted: number }
+// WHY: the last finished draft stays on screen while the next one is computed, so only a draft of the current revision may leave the tab.
+export const publishable = (state: DraftState): RunGistBundle | undefined => state.drafted === state.revision && state.result?.ok ? state.result.bundle : undefined;
 export class Drafting {
   private state: DraftState;
   private listeners = new Set<() => void>();
-  private turn = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   constructor(private local: LocalSession) {
-    this.state = { title: defaultTitle(local), summary: local.summary ?? '', literals: '', prompt: undefined, basePrompt: undefined, result: undefined };
+    this.state = { title: defaultTitle(local), summary: local.summary ?? '', literals: '', prompt: undefined, basePrompt: undefined, result: undefined, revision: 1, drafted: 0 };
     void this.run();
   }
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
   snapshot = (): DraftState => this.state;
   edit(patch: Partial<Pick<DraftState, 'title' | 'summary' | 'literals' | 'prompt'>>): void {
-    this.set(patch);
+    this.set({ ...patch, revision: this.state.revision + 1 });
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.run(), 180);
   }
@@ -127,10 +128,10 @@ export class Drafting {
     for (const listener of this.listeners) listener();
   }
   private async run(): Promise<void> {
-    const mine = ++this.turn, { title, summary, literals, prompt, basePrompt } = this.state;
+    const { title, summary, literals, prompt, basePrompt, revision } = this.state;
     const values = literals.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
     const result = await draft(this.local, { title, summary, literals: values, ...(prompt !== undefined && prompt !== basePrompt ? { prompt } : {}) });
-    if (mine !== this.turn) return;
-    this.set({ result, ...(result.ok && prompt === undefined ? { basePrompt: result.promptStep >= 0 ? result.bundle.steps[result.promptStep].prompt : undefined } : {}) });
+    if (revision !== this.state.revision) return;
+    this.set({ result, drafted: revision, ...(result.ok && prompt === undefined ? { basePrompt: result.promptStep >= 0 ? result.bundle.steps[result.promptStep].prompt : undefined } : {}) });
   }
 }

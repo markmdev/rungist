@@ -15,8 +15,7 @@ export function resultOf(call: ToolCall): string {
   const last = call.output?.split('\n').findLast(line => line.trim())?.replace(/\s+/g, ' ').trim() ?? '';
   return last.length > 44 ? `${last.slice(0, 43)}…` : last;
 }
-export const assetUrl = (sha256: string): string => `/a/${sha256}`;
-export const clipUrl = (id: string, sha256: string): string => `/t/${id}/media/${sha256}`;
+export { clipPath as clipUrl, stillPath as assetUrl } from '@rungist/core';
 export const safeRepoUrl = (url: string | undefined): string | undefined => isSafeRepoUrl(url) ? url : undefined;
 
 export function promptOwner(steps: readonly RunStep[], index: number): number {

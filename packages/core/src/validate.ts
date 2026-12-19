@@ -53,7 +53,7 @@ export async function validateAssetBytes(asset: Asset, bytes: Uint8Array): Promi
   const m = detectMediaMeta(bytes);
   return !!m && bytes.length === asset.bytes && m.mediaType === asset.mediaType && m.width === asset.width && m.height === asset.height && m.durationMs === asset.durationMs && await sha256(bytes) === asset.sha256;
 }
-export async function validateBundle(value: unknown, options: { expectedRootHash?: string; getAsset?: (hash: string) => Promise<Uint8Array | undefined> } = {}): Promise<{ ok: true; bundle: RunGistBundle } | { ok: false; error: string }> {
+export async function validateBundle(value: unknown, options: { expectedRootHash?: string; getAsset?: (hash: string, asset: Asset) => Promise<Uint8Array | undefined> } = {}): Promise<{ ok: true; bundle: RunGistBundle } | { ok: false; error: string }> {
   if (!bundleSchema(value)) return { ok: false, error: 'INVALID_SCHEMA' };
   const b = value as RunGistBundle;
   const ids = new Set(b.assets.map(a => a.sha256)), clips = new Set(b.assets.filter(isVideo).map(a => a.sha256));
@@ -68,7 +68,7 @@ export async function validateBundle(value: unknown, options: { expectedRootHash
   if (!scanTextForSecrets(canonical).ok) return { ok: false, error: 'SECRET_DETECTED' };
   if (!await verifyBundleProvenance(b, options.expectedRootHash)) return { ok: false, error: 'INVALID_PROVENANCE' };
   if (options.getAsset) for (const descriptor of b.assets) {
-    const bytes = await options.getAsset(descriptor.sha256);
+    const bytes = await options.getAsset(descriptor.sha256, descriptor);
     if (!bytes || !await validateAssetBytes(descriptor, bytes)) return { ok: false, error: 'INVALID_ASSET' };
   }
   registerGithubClaims(b);

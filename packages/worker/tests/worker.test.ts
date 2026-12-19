@@ -3,74 +3,19 @@ import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import initSqlJs from 'sql.js';
 import { cacheReadShare, canonicalJson, computeStepHashes, detectImageMeta, detectVideoMeta, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, newReport, newStep, sha256, NEXUS_SHARE_LABEL, UNTRUSTED_HEADER, zeroUsage } from '@rungist/core';
 import type { Asset, RunGistBundle } from '@rungist/core';
 import { handleRequest } from '@rungist/worker';
-import type { Env } from '@rungist/worker';
-import type { BindParams, Statement as SqlStatement } from 'sql.js';
+import { boardsMigration, memory, migration, SQL } from './harness.js';
 
-const SQL = await initSqlJs();
-const migration = await readFile(new URL('../../migrations/0001_init.sql', import.meta.url), 'utf8');
-const boardsMigration = await readFile(new URL('../../migrations/0003_boards.sql', import.meta.url), 'utf8');
-const html = '<!doctype html>\n<html lang="en">\n<head>\n<title>RunGist</title>\n<!-- RUNGIST_METADATA -->\n</head>\n<body>\n<noscript><!-- RUNGIST_TRACE_LINKS --></noscript>\n</body>\n</html>\n';
 const png = await readFile(new URL('../../../core/tests/fixtures/tiny.png', import.meta.url));
 const jpg = await readFile(new URL('../../../core/tests/fixtures/tiny.jpeg', import.meta.url));
 const mp4 = await readFile(new URL('../../../core/tests/fixtures/tiny.mp4', import.meta.url));
 const at = '2025-12-16T01:00:00.000Z';
 const origin = 'https://rungist.example.test';
-type D1 = Env['DB'];
-type Metadata = NonNullable<Awaited<ReturnType<Env['BUCKET']['head']>>>;
 type Call = (path: string, options?: RequestInit) => Promise<Response>;
 const init = (t: TestContext) => {
-  const db = new SQL.Database(); t.after(() => db.close()); db.run(migration); db.run(boardsMigration); db.run('PRAGMA foreign_keys = ON');
-  const objects = new Map<string, Metadata & { bytes: Uint8Array<ArrayBuffer> }>(), writes: string[] = [];
-  const readAll = new WeakMap<ReturnType<D1['prepare']>, () => { results: unknown[] }>();
-  function prepare(sql: string, params: BindParams = []): ReturnType<D1['prepare']> {
-    const statement = <T>(callback: (stmt: SqlStatement) => T): T => {
-      if (/^\s*(?:INSERT|UPDATE|DELETE)/i.test(sql)) writes.push(sql);
-      const stmt = db.prepare(sql);
-      try { stmt.bind(params); return callback(stmt); } finally { stmt.free(); }
-    };
-    const all = <T>() => statement(s => { const results: T[] = []; while (s.step()) results.push(s.getAsObject() as T); return { results }; });
-    const prepared: ReturnType<D1['prepare']> = {
-      bind(...args) { return prepare(sql, args); },
-      async first<T>() { return statement(s => s.step() ? s.getAsObject() as T : null); },
-      async all<T>() { return all<T>(); },
-      async run() { return statement(s => { s.step(); return { success: true }; }); },
-    };
-    readAll.set(prepared, all);
-    return prepared;
-  }
-  const env: Env & { ADMIN_TOKEN: string } = {
-    ADMIN_TOKEN: 'admin_test', IP_HASH_SALT: 'per-deployment test salt', DB: { prepare, async batch<T>(statements: ReturnType<D1['prepare']>[]) {
-      db.run('BEGIN');
-      try {
-        const results = statements.map(stmt => ({ success: true, results: readAll.get(stmt)!().results as T[] }));
-        db.run('COMMIT');
-        return results;
-      } catch (error) { db.run('ROLLBACK'); throw error; }
-    } },
-    BUCKET: {
-      async head(key) { return objects.get(key) ?? null; },
-      async get(key, options) {
-        const obj = objects.get(key);
-        if (!obj) return null;
-        const res = new Response(options ? obj.bytes.slice(options.range.offset, options.range.offset + options.range.length) : obj.bytes);
-        return { ...obj, body: res.body!, text: () => res.text() };
-      },
-      async put(key, contents, options) {
-        if (objects.has(key) && options.onlyIf.get('If-None-Match') === '*') return null;
-        const bytes = typeof contents === 'string' ? new TextEncoder().encode(contents) : new Uint8Array(contents);
-        const obj = { bytes, size: bytes.length, httpMetadata: options.httpMetadata, ...(options.customMetadata ? { customMetadata: options.customMetadata } : {}) };
-        objects.set(key, obj);
-        return obj;
-      },
-      async delete(key) { objects.delete(key); },
-      async list() { return { objects: [...objects.keys()] }; },
-    },
-    ASSETS: { async fetch(req) { return new URL(req.url).pathname === '/index.html' ? new Response(html) : new Response(null, { status: 404 }); } },
-  };
+  const { env, objects, db, writes, prepare } = memory(); t.after(() => db.close());
   function call(path: string, options: RequestInit = {}) { return handleRequest(new Request(origin + path, options), env); }
   return { env, call, objects, db, writes, async usage() { return (await prepare('SELECT total_bytes FROM storage_usage WHERE id = 1').first<{ total_bytes: number }>())!.total_bytes; } };
 };
@@ -461,6 +406,8 @@ await test('the boards migration upgrades a database that already holds traces',
 await test('the server refuses a record that still holds a private-looking value and names only its category and place', async t => {
   const { call, db } = init(t);
   const clean = await bundle({ title: 'Gate check' });
+  const home = ['', 'Users', 'riley'].join('/');
+  const edit = (...lines: string[]): NonNullable<RunGistBundle['steps'][number]['changes']> => ({ source: 'git', files: [{ path: 'src/brief.ts', status: 'added', additions: lines.length, deletions: 0, diff: ['@@ -1,2 +1,3 @@', ' export const attempts = 3;', ...lines].join('\n') }] });
   const leaky = async (patch: (step: RunGistBundle['steps'][number]) => void) => {
     const b = await bundle({ title: 'Gate check' });
     patch(b.steps[0]);
@@ -471,6 +418,8 @@ await test('the server refuses a record that still holds a private-looking value
     ['email', await leaky(step => { step.messages = ['Ask quiet.person@corp.example about it']; }), '$.steps[0].messages[0]'],
     ['outside-path', await leaky(step => { step.prompt = 'Copy /srv/private/roadmap.md into the repo'; }), '$.steps[0].prompt'],
     ['url-credentials', await leaky(step => { step.tools = [{ name: 'exec', category: 'shell', input: 'curl https://admin:hunter2pass@db.internal/health' }]; }), '$.steps[0].tools[0].input'],
+    ...await Promise.all([`+const brief = "${home}/Documents/unlisted-brief.txt";`, `-open('${home.replace('Users', 'home')}/notes/roadmap.md')`, '+const left = "~/Documents/unlisted-brief.txt";', `+const win = "C:${home.replaceAll('/', '\\')}\\Desktop\\roadmap.xlsx";`]
+      .map(async (line): Promise<[string, RunGistBundle, string]> => ['outside-path', await leaky(step => { step.changes = edit(line); }), '$.steps[0].changes.files[0].diff'])),
   ];
   for (const [category, b, location] of cases) {
     const refused = await post(call, b), text = await refused.text();
@@ -479,10 +428,12 @@ await test('the server refuses a record that still holds a private-looking value
     assert.equal(body.error, 'UNSCRUBBED_CONTENT');
     assert.ok(body.findings.some((f: { category: string; location: string }) => f.category === category && f.location === location), `${category} at ${location}`);
     assert.ok(body.findings.every((f: object) => Object.keys(f).sort().join() === 'category,location,severity'));
-    assert.doesNotMatch(text, /quiet|corp\.example|roadmap|hunter2/);
+    assert.doesNotMatch(text, /quiet|corp\.example|roadmap|hunter2|riley|unlisted/);
   }
   assert.equal(db.exec('SELECT count(*) FROM traces')[0].values[0][0], 0);
   assert.equal((await post(call, clean)).status, 201);
+  const source = await leaky(step => { step.changes = edit("+const res = await fetch('/api/traces');", "+import { retry } from '/src/retry.ts';", '+const media = /^\\/t\\/[a-z0-9-]+\\/media\\/[a-f0-9]{64}$/;', "+router.get('/users/42/posts', list);"); });
+  assert.equal((await post(call, source)).status, 201);
 });
 
 await test('a run serves its receipt card and badge, a board serves its card, and the page preview stays the checkpoint PNG', async t => {
@@ -491,7 +442,7 @@ await test('a run serves its receipt card and badge, a board serves its card, an
   await put(call, meta.sha256, png);
   const run = await bundle({ title: 'Card <run> & "quotes"', sessions: [{ agent: 'codex', requestedModel: 'nexus/auto', provider: 'fireworks-ai', startedAt: at, endedAt: at, rawSha256: 'b'.repeat(64), usage: { calls: 3, freshInputTokens: 100, cacheReadTokens: 900, outputTokens: 20, reasoningTokens: 0 } }] }, meta);
   const published = await (await post(call, run)).json();
-  for (const [name, facts] of [['card', ['HOW IT WAS BUILT', '>90.0%<', '>NEXUS CACHE READS<', `>${published.rootHash.slice(0, 16)}<`, '<path id="seal-a" d="', 'rungist.example.test']], ['badge', ['RunGist verified: 2 steps · 90.0% cached']]] as const) {
+  for (const [name, facts] of [['card', ['HOW IT WAS BUILT', '>90.0%<', '>NEXUS CACHE READS<', `>${published.rootHash.slice(0, 16)}<`, '<path id="seal-a" d="', 'rungist.example.test']], ['badge', ['RunGist verified: Fireworks Nexus · 2 steps · 90.0% cached', `sha256:${published.rootHash.slice(0, 16)}</title>`]]] as const) {
     const res = await call(`/t/${published.id}/${name}.svg`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('Content-Type'), 'image/svg+xml; charset=utf-8');

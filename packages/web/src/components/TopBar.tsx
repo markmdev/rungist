@@ -5,7 +5,7 @@ import type { Proof } from '../lib/proof.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
 import { Fit } from './Fit.js';
 import { Chevron, Dots, Share, Upload } from './icons.js';
-import { Mark, petalsOf } from './Rosette.js';
+import { Mark } from './Rosette.js';
 
 interface Current { id: string | undefined; title: string; local: boolean }
 interface Props {
@@ -48,7 +48,7 @@ export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen,
         <a className="navlink wide" href="/boards" aria-current={at === 'boards' ? 'page' : undefined} onClick={e => { e.preventDefault(); onBoards(); }}>Boards</a>
         <button className="btn wide" onClick={onImport}><Upload />Import</button>
         {onShare && <button className="btn wide sharebtn" aria-haspopup="dialog" onClick={onShare}><Share />Share</button>}
-        {current && <button className={`seal ${seal.cls}`} title="Open the receipt and recompute the SHA-256 chain in this browser" onClick={onSeal}><Mark size={22} petals={petalsOf(proof?.chain?.root)} /><span className="lbl">{seal.label}</span></button>}
+        {current && <button className={`seal ${seal.cls}`} title="Open the receipt and recompute the SHA-256 chain in this browser" onClick={onSeal}><Mark size={22} digest={proof?.chain?.root} /><span className="lbl">{seal.label}</span></button>}
         <button className="more" aria-label="More actions" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore(!more)}><Dots /></button>
         {more && (
           <div className="actmenu" role="menu">

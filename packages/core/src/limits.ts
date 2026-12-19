@@ -18,6 +18,10 @@ export function truncateBytes(s: string, max: number): string {
 }
 type Meta = Pick<Asset, 'mediaType' | 'width' | 'height' | 'durationMs'>;
 export const isVideo = (asset: Pick<Asset, 'mediaType'>): boolean => asset.mediaType === 'video/mp4';
+export const stillPath = (sha256: string): string => `/a/${sha256}`;
+export const clipPath = (traceId: string, sha256: string): string => `/t/${traceId}/media/${sha256}`;
+// WHY: a still is served by its hash alone and a clip only from a run that holds it, so every reader asks this one place where a file lives.
+export const mediaPath = (traceId: string, asset: Pick<Asset, 'sha256' | 'mediaType'>): string => isVideo(asset) ? clipPath(traceId, asset.sha256) : stillPath(asset.sha256);
 export const maxAssetBytes = (mediaType: Asset['mediaType']): number => mediaType === 'video/mp4' ? MAX_VIDEO_BYTES : MAX_ASSET_BYTES;
 export function detectImageMeta(b: Uint8Array): Meta | undefined {
   if (b.length < 12 || b.length > MAX_ASSET_BYTES) return;
