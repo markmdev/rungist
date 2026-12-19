@@ -1,30 +1,144 @@
 # RunGist
 
-RunGist turns Codex (including Fireworks Nexus Auto) and Claude Code sessions into verifiable, Git-anchored timelines. It ships a shared bundle format, a CLI, a Worker API, and a web viewer that replays a run step by step and re-checks its SHA-256 chain in the browser. Boards group a team’s runs on one page that anyone can re-verify, and PR receipts put the same proof in front of a reviewer.
+**See how it was built, not just what was built.**
 
-**Live:** [rungist.markmorgan-dev.workers.dev](https://rungist.markmorgan-dev.workers.dev)
+Every day someone posts a demo of what a coding agent made, and the first reply is always the same: *how?* The honest answer lives in a session log nobody can share. It is tens of megabytes of JSON, it is full of home-directory paths and API keys, and a screenshot of it proves nothing.
 
-Install the CLI with Git and Node.js 22+:
+RunGist turns that log into a link. One command, or one drag into the browser, scrubs a Codex or Claude Code session on your machine and publishes a page that reads like a recipe: the prompt, what the product looked like, what the agent committed, and every tool call behind a click. Each step is chained with SHA-256, so anyone who opens the link can recompute the whole run in their own browser and see that nothing was edited after the fact.
+
+[![The share card for RunGist's own build: 19 steps, 4 commits, 3 checkpoints, 96.1% of input tokens were cache reads on Fireworks Nexus](docs/images/share-card.png)](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe)
+
+| | |
+| --- | --- |
+| **Live** | [rungist.markmorgan-dev.workers.dev](https://rungist.markmorgan-dev.workers.dev) |
+| **RunGist building RunGist** | [The self-build trace](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe): two Codex sessions on Fireworks Nexus Auto, 19 steps, 4 commits |
+| **Install** | `curl -fsSL https://rungist.markmorgan-dev.workers.dev/install.sh \| sh` |
+| **Deeper** | [Architecture](docs/architecture.md) · [Business model](docs/business-model.md) |
+
+## Who needs this
+
+- **Builders sharing their work.** The prompt and the path are more interesting than the result. A RunGist link shows both, with a share card, a post that quotes only measured numbers, and a README badge.
+- **Teams reviewing agent-written pull requests.** A reviewer sees the prompts, the tool calls and the commits the agent recorded, next to the diff they are about to approve.
+- **Contractors and agencies handing work over.** A client gets a tamper-evident record of the build instead of a raw transcript.
+- **Hackathon organizers and cohort leads.** One board per event. Every submission is a replayable run a judge can re-verify.
+
+## Try it in two minutes
+
+### In the browser
+
+1. Open the [self-build trace](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe). Read it top to bottom as a recipe, or replay it step by step with `←` `→` and `Space`.
+2. Open the seal to watch your browser recompute all 19 step hashes and the root hash with `crypto.subtle`. From the same panel it can ask GitHub directly whether each recorded commit exists with the same committer time.
+3. Press `Import` and drop in a Codex or Claude Code `.jsonl`, or load a built-in sample. The session is parsed and scrubbed inside the tab, and you see exactly what was removed before anything leaves your machine. Nothing is uploaded until you choose to publish.
+4. Press `Share this build` for the card, the post, the badge and the link for agents.
+
+### From the terminal
+
+Requires Git and Node.js 22 or newer.
 
 ```sh
 curl -fsSL https://rungist.markmorgan-dev.workers.dev/install.sh | sh
+export RUNGIST_ENDPOINT=https://rungist.markmorgan-dev.workers.dev
+
+rungist publish --title 'Build the feature' --dry-run --out run.json
+rungist verify run.json
+rungist publish --title 'Build the feature'
+rungist verify "$RUNGIST_ENDPOINT/t/<trace-id>" --github
 ```
 
-## Who it’s for
+Run inside the repository the agent worked in. Without a session path, `publish` picks the most recently modified local Codex or Claude Code transcript for that repository; pass paths to combine several sessions into one run. `--dry-run --out` writes the scrubbed bundle to a file so you can read it before it is public.
 
-- **Engineering teams reviewing agent-authored PRs:** Inspect the prompts, tool waterfall, and Git-anchored diffs before merging. Copy the playbook to rerun the checks or repeat the work.
-- **Contractors and agencies handing off work:** Give clients a tamper-evident build receipt instead of a raw transcript. RunGist scrubs known `.env` values and personal email addresses and withholds calls that name outside-workspace paths. Review the bundle before sharing it.
-- **Hackathon organizers, DevRel and cohort leads:** Give every team one board. Each submission is a replayable run whose hash chain a judge can recompute in their own browser, with the board’s audit exported as JSON or CSV.
+While the agent works, record what the product looked like:
 
-## How Fireworks Nexus is used
+```sh
+rungist checkpoint 'Tests passed' --tests pass --test-summary 'Unit suite green' --image ./preview.png
+```
 
-RunGist’s core engine, CLI, Worker API, and non-UI review fixes were built in coding sessions run through `nexus codex` with `provider: fireworks-ai` and `model: nexus/auto`. RunGist surfaces telemetry from those session logs: the sessions and their recorded tool calls, plus fresh-input, cache-read, and output token counts. In the [published self-build trace](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-03c10d31d48edf53), cache reads account for about 96% of input tokens overall and between 96% and 97% in the initial core build. The share is cache reads divided by fresh input plus cache reads, not a cache-hit guarantee.
+Other commands:
 
-`nexus/auto` is the requested model. The local logs do not identify the routed model by name for each call, so RunGist does not invent those names.
+| Command | What it does |
+| --- | --- |
+| `rungist publish --redact-literal '<value>'` | Also removes a value only you know is private. |
+| `rungist publish --public-prompt '<text>'` | Publishes one replacement prompt instead of the recorded prompts. The page marks it as edited by the publisher. |
+| `rungist publish --write-trailer` | Adds a `RunGist:` entry to the Git notes ref `refs/notes/rungist`, without rewriting a commit the bundle refers to. |
+| `rungist backfill --repo . --bundle run.json --screenshots '<commit-sha>:preview.png' --out updated.json` | Attaches screenshots to commits after the fact. They are labelled as rendered later. |
+| `rungist delete "$RUNGIST_ENDPOINT/t/<trace-id>" --token '<manage-token>'` | Takes a trace down. The management token is shown once at publish. |
 
-## Local setup
+### Proof Boards
 
-Use Node.js 22+ and Git:
+A board is one public page at `/b/<slug>` for a team, a cohort or an event. It lists every run with live totals, and `Verify All in Browser` recomputes every run's hash chain in the visitor's browser. `Export JSON` and `Export CSV` download the audit.
+
+```sh
+curl -sS -X POST "$RUNGIST_ENDPOINT/api/boards" -H 'Content-Type: application/json' \
+  -d '{"name":"Platform team","description":"Agent PRs for Q1"}'
+RUNGIST_BOARD_KEY='<publish-key>' rungist publish --title 'Build the feature' --board platform-team
+```
+
+The response carries the board's publish key once. The server stores only its SHA-256.
+
+### GitHub PR receipts
+
+`rungist pr-comment` writes a Markdown receipt for a pull request: the seal it recomputed, the root hash, how many of the pull request's commits the run records, what was scrubbed, and a `Replay Agent Run` link.
+
+```sh
+rungist pr-comment "$RUNGIST_ENDPOINT/t/<trace-id>" --pr https://github.com/owner/repo/pull/12 --github --out receipt.md
+```
+
+To post it automatically, copy [`.github/rungist-pr-receipt.example.yml`](.github/rungist-pr-receipt.example.yml) to `.github/workflows/rungist-pr-receipt.yml` and put a RunGist link in the pull request description. It needs no secrets and keeps one sticky comment up to date. Set `RUNGIST_REQUIRED` to `'true'` to fail pull requests that carry no link. A receipt whose record does not hash to the ID in its link is marked VOID.
+
+## Share kit
+
+Every published trace has four ways out:
+
+| | |
+| --- | --- |
+| **Card** | `/t/<trace-id>/card.svg`, a 1200 × 630 card drawn by the Worker from the stored facts. `Download PNG receipt` renders it in your browser at 2400 × 1260, ready to attach to a post. |
+| **Post** | A post for X that fits the limit and quotes only numbers measured from the run. |
+| **Badge** | `[![RunGist verified](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>/badge.svg)](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>)` ![RunGist badge: 19 steps, 4 commits, 96.1% cached](docs/images/badge.svg) |
+| **For agents** | `/t/<trace-id>.md` is the same run as Markdown: paste the link into any coding agent to repeat or review the work. `/t/<trace-id>.json` is the canonical bundle. |
+
+The card and the badge never state a number the run does not hold. The cache bar appears only when the session log recorded cache reads, and Fireworks Nexus is named only when every session in the run went through it.
+
+## How Fireworks Nexus Auto powers this
+
+RunGist was built on Nexus Auto, and it is the tool we used to prove it.
+
+- **Built with it.** The core engine, the CLI, the Worker API and the review fixes were written in `nexus codex` sessions with `provider: fireworks-ai` and `model: nexus/auto`. So was Site2API, a second project the team built the same week.
+- **Made for it.** RunGist reads the session logs those runs leave behind and shows what Nexus did: sessions, tool calls, and fresh-input, cache-read and output tokens. A run that went through Nexus says so on its page, its card and its badge.
+- **Published, not claimed.** Both builds are public traces. Open either one and recompute it.
+
+| Published trace | Sessions | Steps | Tool calls | Fresh input | Cache read | Output | Cache-read share |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [RunGist self-build](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe) | 2 | 19 | 80 | 179,011 | 4,362,613 | 77,126 | **96.1%** |
+| [Site2API](https://rungist.markmorgan-dev.workers.dev/t/site2api-browser-workflow-compiler-on-fireworks-nexus-auto-1ee3ecfaaa2c60a7) | 3 | 28 | 172 | 375,161 | 14,146,412 | 117,702 | **97.4%** |
+
+Those two traces hold 19.3 million tokens. Across every Nexus session the team ran that week, our own count is over 130 million tokens. Most of those sessions were never published, so that total is our figure and not one you can recompute from this repository. The table is.
+
+What the logs prove, and what they do not:
+
+- **Cache-read share** is cache-read tokens divided by fresh input plus cache-read tokens, summed over the sessions in a run. It is a measurement of these runs, not a cache-hit guarantee.
+- **`nexus/auto` is the requested model.** The local logs do not name the model each call was routed to, so RunGist does not invent one.
+- **Not everything was Nexus.** The viewer's interface polish was done in Claude Code. That run is [published too](https://rungist.markmorgan-dev.workers.dev/t/rungist-web-viewer-claude-code-ui-polish-pass-3c1ce88ee3453241) and its page does not mention Nexus.
+
+## What the seal means, and what it does not
+
+RunGist is careful about this, because a proof product that overstates its proof is worth nothing.
+
+**It does**
+
+- Chain every step: `hash[i] = SHA-256(hash[i-1] + canonical JSON of step i)`. The trace ID ends in the first 16 hex characters of the root hash, so a link names exactly one record.
+- Refuse a bundle whose chain does not recompute, at publish and again in every viewer's browser.
+- Scrub on your machine, before upload: private keys, bearer tokens, vendor API tokens, AWS and Google keys, JWTs, `SECRET=`-style assignments, email addresses, and home-directory paths. Paths inside the repository become relative. A tool call that names a path outside the workspace is withheld whole.
+- Show the redaction counts on the published page, and refuse to store a bundle that still contains a recognizable secret.
+- Serve the viewer under a strict Content Security Policy: no inline script or style, no third-party origin except `api.github.com`.
+
+**It does not**
+
+- Prove a transcript is authentic. The chain shows a record has not changed since it was sealed. It is not a signature, and it cannot show that the session log was genuine before sealing.
+- Verify commits on the server. Commit checks run from your browser or the CLI against GitHub, and commits that could not be looked up are reported as not checked.
+- Find every secret. A credential printed without a recognizable prefix, text inside a screenshot, or a path a shell command builds at run time can get through. Read the dry-run bundle and its images before publishing.
+- Keep an unlisted trace private. Anyone with the link can read it.
+
+## Run it yourself
 
 ```sh
 npm ci
@@ -32,89 +146,24 @@ npm run typecheck && npm run build && npm test
 npm link --workspace @rungist/cli
 ```
 
-## Record and review a run
-
-```sh
-rungist checkpoint 'Tests passed' --tests pass --test-summary 'Unit suite green' --image ./preview.png
-rungist publish ./rollout.jsonl ./claude-session.jsonl --title 'Build the feature' --dry-run --out run.json
-rungist verify run.json
-```
-
-Without a session path, `publish` attempts to find the most recently modified local Codex or Claude transcript matching the repository. Pass paths explicitly to combine runs. Use `--redact-literal` for additional literal values and `--public-prompt` to publish one replacement prompt instead of the recorded prompts.
-
-Review `run.json` and screenshots before publishing. Redaction is conservative but cannot infer all private data (for example, a credential printed without a recognizable prefix, data in an image, or a shell command that constructs a path dynamically). The Worker rejects recognizable secrets but cannot know publisher-specific literals. Unlisted traces are not private: anyone with the URL can fetch them.
-
-```sh
-export RUNGIST_ENDPOINT=https://your-worker.example
-rungist publish ./rollout.jsonl --title 'Build the feature'
-rungist verify "$RUNGIST_ENDPOINT/t/<trace-id>" --github
-rungist delete "$RUNGIST_ENDPOINT/t/<trace-id>" --token '<manage-token>'
-```
-
-Save the one-time management token somewhere private. `--write-trailer` adds a `RunGist:` entry to the Git notes ref `refs/notes/rungist`, without rewriting a commit the bundle may reference. `--github` checks recorded commit SHAs and committer dates with GitHub for sessions with recorded GitHub repository metadata; it accepts `GH_TOKEN` or `GITHUB_TOKEN` for authenticated requests.
-
-Use `rungist backfill --repo . --bundle run.json --screenshots '<commit-sha>:preview.png' --out updated.json` to enrich a local bundle. `--out` writes a canonical JSON file and a `.sha256` sidecar. Keep the expected hash independently if you need to detect wholesale replacement of both files. The provenance chain is tamper-evident against a known hash, not a signature or proof that the transcript is authentic.
-
-## Boards
-
-A board is a public page at `/b/<slug>` that lists runs with live totals: runs, commits recorded, secrets and paths scrubbed, and the Fireworks Nexus cache-read share. `Verify All in Browser` fetches every run and recomputes its step hashes and root in the visitor’s browser. `Export JSON` and `Export CSV` download the audit, including each run’s check result.
-
-Create one from `/boards` or with the API. The response carries the publish key once; the server stores only its SHA-256.
-
-```sh
-curl -sS -X POST "$RUNGIST_ENDPOINT/api/boards" -H 'Content-Type: application/json' -d '{"name":"Platform team","description":"Agent PRs for Q1"}'
-RUNGIST_BOARD_KEY='<publish-key>' rungist publish ./rollout.jsonl --title 'Build the feature' --board platform-team
-```
-
-| Endpoint | What it does |
+| Package | What is in it |
 | --- | --- |
-| `GET /api/boards` | Boards with their totals, most recently active first. |
-| `POST /api/boards` | Creates a board from `name`, `description` and optional `slug` and `ownerLabel`. Returns `slug`, `url` and `publishToken`. |
-| `GET /api/boards/<slug>` | The board, its totals and its runs, newest first. |
-| `POST /api/boards/<slug>/traces` | Adds a published run by `id`. Needs `X-Board-Token`. |
-| `POST /api/traces` with `X-Board-Slug` and `X-Board-Token` | Publishes a run straight onto the board. A wrong key stores nothing. |
-| `DELETE /api/boards/<slug>/traces/<id>` | Takes a run off the board. Needs `X-Board-Token`, or the run’s own `X-Manage-Token`. |
-| `DELETE /api/boards/<slug>` | Deletes the board. Its runs keep their own links. Needs `X-Board-Token`. |
+| `packages/core` | The bundle schema, Codex and Claude Code parsers, workspace redaction, validation, the hash chain and the Markdown renderer. |
+| `packages/cli` | `checkpoint`, `publish`, `backfill`, `verify`, `pr-comment` and `delete`. |
+| `packages/worker` | The Cloudflare Worker: D1 for metadata, R2 for bundles and images, share cards and badges. |
+| `packages/web` | The viewer (React and Vite). `npm run build` writes it into `packages/worker/public`, which the Worker serves. |
 
-Anyone with the link can read a board, and anyone can create one, within a per-network rate limit. Names and descriptions are refused if they hold anything shaped like a key. Deleting a run removes it from every board. A board holds up to 500 runs.
+For interface work, run the Worker with `npx wrangler dev --ip 127.0.0.1` in `packages/worker` and `npm run dev --workspace @rungist/web`. Set `RUNGIST_DEV_WORKER` if the Worker is not on `http://127.0.0.1:8787`.
 
-## PR receipts
-
-`rungist pr-comment` renders a Markdown receipt for a pull request: the seal it recomputed, the root hash, recorded commits, what was scrubbed, Fireworks Nexus cache-read share and token counts when the run has them, files touched, and a `Replay Agent Run` link.
-
-```sh
-rungist pr-comment "$RUNGIST_ENDPOINT/t/<trace-id>" --pr https://github.com/owner/repo/pull/12 --github --out receipt.md
-rungist pr-comment run.json --url "$RUNGIST_ENDPOINT/t/<trace-id>"
-```
-
-`--pr` asks GitHub for the pull request’s commits and reports how many of them the run records. `--github` also checks each recorded commit and its committer time. A receipt whose record does not hash to the ID in its link is marked VOID and carries no replay link.
-
-[`.github/rungist-pr-receipt.example.yml`](.github/rungist-pr-receipt.example.yml) posts the receipt as one sticky comment. Copy it into your repository as `.github/workflows/rungist-pr-receipt.yml`, set `RUNGIST_ENDPOINT` to your RunGist origin, and put a RunGist link in the pull request description. It needs no secrets, passes with a notice when a pull request has no link, and skips the comment on pull requests from forks. Set `RUNGIST_REQUIRED` to `'true'` to fail pull requests without a link. In the viewer, `Share` → `PR Card` checks a public pull request from your browser and copies the same Markdown, or the workflow with the endpoint already filled in.
-
-## Packages
-
-- `packages/core`: schema, parsers, workspace redaction, validation, provenance and Markdown.
-- `packages/cli`: checkpoint, publish, backfill, verify, pr-comment and delete commands.
-- `packages/worker`: Cloudflare Worker with D1 metadata and R2 storage.
-- `packages/web`: the viewer (React + Vite). `npm run build` writes it into `packages/worker/public`, which the Worker serves.
-
-## Viewer
-
-`/` opens the first featured trace; `/t/<trace-id>` opens any published one. A run opens on one column: the prompt, the screenshot or tool calls of the current step, one summary line, and a timeline along the bottom that replays the run (`←` `→` step, `Space` plays). `Inspect Diff & Tools` and the seal open the diff, tool calls, telemetry, agent playbook and proof in a side panel. The viewer recomputes every step hash and the root hash with `crypto.subtle`, and can ask GitHub directly whether each recorded commit exists with the same committer time (GitHub allows 60 anonymous lookups an hour per network; commits it could not look up are reported as not checked).
-
-`Import` parses and scrubs a session of up to 50 MB inside the tab, shows before and after for what it removed with the exact counts, and publishes only when you press `Publish`, either as an unlisted link or onto a board whose key you hold. `Load sample dirty Codex/Nexus log` loads a synthetic session with fake keys, a fake email address and fake private paths so you can watch the scrubbing without a file of your own. A browser import has no repository, so it carries no git diffs or commits; publish with the CLI from the repo to attach them. The management token and any board key are shown once and kept in that tab's session storage.
-
-For UI work, run the Worker with `npx wrangler dev --ip 127.0.0.1` in `packages/worker` and `npm run dev --workspace @rungist/web`; set `RUNGIST_DEV_WORKER` if the Worker is not on `http://127.0.0.1:8787`.
-
-## Worker operations
-
-`packages/worker/public` is build output and is not committed, so run `npm run build` from the repository root first. Then, from `packages/worker`, apply the D1 migrations (`0003_boards.sql` adds boards) to the configured database and deploy:
+To deploy your own, run `npm run build` from the repository root, then from `packages/worker`:
 
 ```sh
 npx wrangler d1 migrations apply rungist --remote
 npx wrangler deploy
 ```
 
-Use a dedicated, initially empty R2 bucket for the storage ledger to be accurate. Set `ADMIN_TOKEN` to enable curated publication and administrative deletion, and `IP_HASH_SALT` to key the stored rate-limit identifiers. Both are optional Worker secrets. Exact duplicate traces return a conflict rather than minting another management token.
+Use a dedicated, initially empty R2 bucket so the storage ledger is accurate. `ADMIN_TOKEN` enables curated publication and administrative deletion, and `IP_HASH_SALT` keys the stored rate-limit identifiers. Both are optional Worker secrets. Storage, limits and the delete path are described in [docs/architecture.md](docs/architecture.md).
 
-Deleting a trace removes its JSON and hides its trace URL; shared content-addressed images remain accessible. D1 reserves storage before each R2 write and keeps the reservation on ambiguous upstream failures so the quota fails closed. If a write is interrupted, reconcile `storage_objects` against R2 and trace metadata before removing any leftover reservation.
+## License
+
+MIT. See [LICENSE](LICENSE).
