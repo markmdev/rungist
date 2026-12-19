@@ -62,7 +62,7 @@ function relative(path: string, root: string | undefined): string | undefined {
   if (a.startsWith(b + '/')) return './' + value.slice(base.length + 1);
 }
 type Replace = (category: LeakCategory) => string;
-function paths(text: string, root: string | undefined, hide: Replace): string {
+function paths(text: string, root: string | undefined, hide: Replace, outsideNames?: Set<string>): string {
   const pattern = new RegExp(pathStart);
   let result = '', last = 0;
   for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
@@ -79,15 +79,23 @@ function paths(text: string, root: string | undefined, hide: Replace): string {
       else if (c === '[' || c === '(') brackets++;
       else if (brackets && (c === ']' || c === ')')) brackets--;
       else if (c === "'" && /\w/.test(text[end + 1] ?? '')) { end++; continue; }
-      else if (boundary.test(c)) break;
+      else if (!brackets && boundary.test(c)) break;
       end++;
     }
     const raw = text.slice(start, end);
+    const before = text.slice(Math.max(0, start - 50), start);
+    if (/^\/(?!home\/|users\/)[\w:-]+(?:\/[\w:-]+)*$/i.test(raw) &&
+      /\b(?:fetch|route|get|post|put|patch|delete)\(\s*["'\x60]$/i.test(before)) continue;
+    if (/[=(,:]\s*$/.test(before) && /^\/\[[^\]\r\n]+\]\/[dgimsuvy]*$/.test(raw)) continue;
     if (!quoted) end += spaceTail.exec(text.slice(end))?.[0].length ?? 0;
     pattern.lastIndex = end;
     const path = text.slice(start, end).replace(/["'\x60]/g, '').replaceAll('\\ ', ' ').replace(/^file:\/\/(?:localhost)?/i, '');
     if (raw === '/dev/null' && end === start + raw.length) continue;
     const local = relative(path, root);
+    if (outsideNames && local === undefined) {
+      const name = path.split(/[\\/]/).at(-1);
+      if (name && /.\.[a-z0-9]{1,12}$/i.test(name)) outsideNames.add(name);
+    }
     const replacement = hide(local === undefined ? 'outside-path' : 'workspace-path');
     result += text.slice(last, start) + (local ?? replacement);
     last = end;
@@ -95,7 +103,21 @@ function paths(text: string, root: string | undefined, hide: Replace): string {
   return result + text.slice(last);
 }
 
-export function scrubPrivacyExtras(text: string, options: PrivacyOptions, record: (category: LeakCategory, replacement: string) => string): string {
+export function referencesOutsidePath(text: string, repoRoot?: string): boolean {
+  let outside = false;
+  paths(text, repoRoot, rule => {
+    if (rule === 'outside-path') outside = true;
+    return '';
+  });
+  return outside;
+}
+
+export function scrubForPublisher(text: string, options: PrivacyOptions, record: (rule: string, replacement: string) => string): string {
+  return scrubPrivacyExtras(text, options, rule => record(rule === 'email' ? 'email-address' : rule,
+    rule === 'outside-path' ? '[OUTSIDE_WORKSPACE]' : '[REDACTED]'));
+}
+
+function scrubPrivacyExtras(text: string, options: PrivacyOptions, record: (category: LeakCategory, replacement: string) => string): string {
   const hide = (category: LeakCategory) => record(category, '[REDACTED:' + category + ']');
   text = text.replace(authUrl, (_, scheme: string) => { hide('url-credentials'); return scheme; });
   text = text.replace(authorization, (value: string, offset: number, source: string) => {
@@ -109,16 +131,19 @@ export function scrubPrivacyExtras(text: string, options: PrivacyOptions, record
     const delimiter = /^["']/.test(value) ? value[0] : '';
     return key + delimiter + placeholder + delimiter;
   });
-  text = paths(text, options.repoRoot, hide);
+  const namesOutside = new Set(options.sensitiveFilenames);
+  text = paths(text, options.repoRoot, hide, namesOutside);
+  const diff = /^@@ .+ @@/m.test(text);
   if (text.includes('@')) text = text.replace(email, (address: string, offset: number, source: string) => {
     const tail = source.slice(offset + address.length);
     if (remote.test(address) && (/^:[\w.~%/-]+\/[\w.~%/-]+/.test(tail) ||
       (source.slice(Math.max(0, offset - 6), offset) === 'ssh://' && /^[/:]/.test(tail)))) return address;
     if (options.allowSyntheticEmails && /\.(?:test|example)$/i.test(address)) return address;
-    return hide('email');
+    const marker = diff && (offset === 0 || source[offset - 1] === '\n') && /^[+-]/.test(address) ? address[0] : '';
+    return marker + hide('email');
   });
   text = text.replace(prefixed, () => hide('credential'));
-  for (const [values, category] of [[options.sensitiveFilenames, 'sensitive-filename'], [options.literalValues, 'literal']] as const) {
+  for (const [values, category] of [[[...namesOutside], 'sensitive-filename'], [options.literalValues, 'literal']] as const) {
     const names = [...new Set(values?.filter(Boolean))].sort((a, b) => b.length - a.length);
     if (names.length) {
       const pattern = names.map(s => category === 'sensitive-filename' ? s.split(' ').map(escape).join('(?: |\\\\ |%20)') : escape(s)).join('|');

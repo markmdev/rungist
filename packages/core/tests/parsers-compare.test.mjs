@@ -6,7 +6,7 @@ import aiderHistory from './fixtures/session-aider.mjs';
 import { computeStepHashes, newReport, redactBundle, UNTRUSTED_HEADER, validateBundle } from '../dist/index.js';
 import { detectSessionFormat, parseAnySession, SessionParseError } from '../dist/parsers/auto.js';
 import { compareTraces, renderComparisonMarkdown, summarizeNexusTelemetry } from '../dist/compare.js';
-import { auditAndScrubText, scanTraceForLeaks } from '../dist/privacy-audit.js';
+import { auditAndScrubText, referencesOutsidePath, scanTraceForLeaks, scrubForPublisher } from '../dist/privacy-audit.js';
 
 const load = async name => name === 'aider.md' ? aiderHistory : readFile(new URL('./fixtures/session-' + name, import.meta.url), 'utf8');
 const fixture = name => load(name).then(raw => parseAnySession(raw));
@@ -378,6 +378,7 @@ const untrusted = [
   ['directory with index', '/srv/revisions[3]/Report.pdf', 'Report.pdf'],
   ['unquoted space in directory', '/home/guest/Other Folder/Company Minutes.txt', 'Folder', 'Minutes.txt'],
   ['quoted apostrophe in prose', "Read /srv/guest/Writer's Draft.txt", 'Draft.txt'],
+  ['basename echoed in same output', 'read /srv/team/Private Review.txt\nOpened Private Review.txt', 'Review.txt'],
   ['unsafe basename', 'Read Private Playbook.md after upload', 'Playbook.md'],
   ['case-insensitive filename', 'see HOW WE REVIEW AN ENTRY.MD', 'ENTRY.MD'],
   ['encoded filename', 'Private%20Playbook.md', 'Playbook.md'],
@@ -415,6 +416,13 @@ test('safe paths, provenance hashes, Git remotes and ordinary instructions stay 
   assert.equal(auditAndScrubText(home + '/repo/src/retry.ts', options).text, './src/retry.ts');
   assert.equal(auditAndScrubText(String.raw`C:\Dev\Repo\src\main.ts`, { repoRoot: 'c:/dev/repo' }).text, './src/main.ts');
 });
+test('route declarations, regex literals and diff markers survive the publishing pass', () => {
+  const publicCode = '+fetch("/api/traces");\n+route("/benchmarks");\n+const pattern = /[$,]/g;\n+Web Crypto / Node; a / b';
+  assert.deepEqual(auditAndScrubText(publicCode, options), { text: publicCode, findings: [] });
+  const diff = '@@ -1 +1 @@\n-alex@example.test\n+sam@example.test';
+  assert.equal(auditAndScrubText(diff, options).text, '@@ -1 +1 @@\n-[REDACTED:email]\n+[REDACTED:email]');
+  assert.equal(auditAndScrubText('fetch("/home/sampledev/secret")').text.includes('sampledev'), false);
+});
 test('scans arbitrary keys and all text surfaces without echoing private property names', () => {
   const mail = 'private@example.test';
   const sample = { [mail]: { prompt: mail }, sessions: [{ repo: { branch: mail } }],
@@ -423,6 +431,15 @@ test('scans arbitrary keys and all text surfaces without echoing private propert
   assert.equal(findings.length, 7);
   assert.ok(!JSON.stringify(findings).includes('private'));
   assert.ok(findings.some(f => f.location === '$.steps[0].changes.files[0].diff'));
+});
+test('publisher hook keeps the original marker convention and identifies tools that require withholding', () => {
+  const replacements = [];
+  const input = 'cat /srv/private/Quiet.txt && echo sample@example.test';
+  assert.equal(referencesOutsidePath(input, options.repoRoot), true);
+  assert.equal(referencesOutsidePath('cat ' + options.repoRoot + '/file.ts', options.repoRoot), false);
+  const result = scrubForPublisher(input, options, (rule, marker) => { replacements.push(rule); return marker; });
+  assert.equal(result, 'cat [OUTSIDE_WORKSPACE] && echo [REDACTED]');
+  assert.deepEqual(replacements, ['outside-path', 'email-address']);
 });
 test('generic object credential fields trigger the gate even for short values', () => {
   const input = { apiKey: 'short', password: 'simple', tokenCount: '100' };
