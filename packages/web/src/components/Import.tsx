@@ -1,15 +1,16 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
 import type { DragEvent } from 'react';
-import { MAX_BROWSER_SESSION_BYTES } from '@rungist/core';
+import { canonicalJson, makeTraceId, MAX_BROWSER_SESSION_BYTES, scrubLine, sha256, traceFacts } from '@rungist/core';
 import type { RunGistBundle } from '@rungist/core';
-import { publishErrors, publishTrace } from '../lib/api.js';
-import type { Published } from '../lib/api.js';
+import { attachTrace, BOARD_KEY, boardKeys, boardSlug, publishErrors, publishTrace } from '../lib/api.js';
+import type { BoardTarget, Published } from '../lib/api.js';
 import { num, plural } from '../lib/format.js';
-import { Drafting, readSession } from '../lib/importer.js';
-import type { LocalSession } from '../lib/importer.js';
+import { Drafting, readSession, scrubPreview } from '../lib/importer.js';
+import type { LocalSession, ScrubSide } from '../lib/importer.js';
 import { agentName } from '../lib/model.js';
-import { sampleClaude, sampleCodex } from '../lib/samples.js';
+import { SAMPLE_SUMMARY, sampleClaude, sampleCodex } from '../lib/samples.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
+import { AgentCard } from './AgentCard.js';
 import { Counts } from './Drawer.js';
 import { Cross, Upload } from './icons.js';
 
@@ -23,9 +24,9 @@ const parseErrors: Record<string, string> = {
 export function Drop({ onSession }: { onSession: (local: LocalSession) => void }) {
   const [over, setOver] = useState(false), [error, setError] = useState<React.ReactNode>(), [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const load = async (name: string, bytes: Uint8Array) => {
+  const load = async (name: string, bytes: Uint8Array, summary?: string) => {
     setBusy(true); setError(undefined);
-    try { onSession(await readSession(name, bytes)); }
+    try { onSession({ ...await readSession(name, bytes), ...(summary ? { summary } : {}) }); }
     catch (cause) { if (!(cause instanceof Error)) throw cause; setError(<>That file is not a Codex or Claude Code session this build can read ({cause.message}).</>); }
     finally { setBusy(false); }
   };
@@ -35,16 +36,16 @@ export function Drop({ onSession }: { onSession: (local: LocalSession) => void }
     void file.arrayBuffer().then(buffer => load(file.name, new Uint8Array(buffer)));
   };
   const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files[0]); };
-  const sample = (name: string, text: string) => void load(name, new TextEncoder().encode(text));
+  const sample = (name: string, text: string) => void load(name, new TextEncoder().encode(text), SAMPLE_SUMMARY);
   return <>
     <div className={`drop ${over ? 'over' : ''}`} onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
       <Upload size={26} />
       <b>Drop a .jsonl session here</b><span>Codex (including Fireworks Nexus Auto) and Claude Code. Up to {megabytes(MAX_BROWSER_SESSION_BYTES)}.</span>
       <div className="row">
         <button className="btn solid" disabled={busy} onClick={() => input.current?.click()}>Choose file</button>
-        <button className="btn" disabled={busy} onClick={() => sample('sample-codex-pricing-page.jsonl', sampleCodex())}>Try a Codex sample</button>
-        <button className="btn" disabled={busy} onClick={() => sample('sample-claude-retry-fix.jsonl', sampleClaude())}>Try a Claude Code sample</button>
+        <button className="btn" disabled={busy} onClick={() => sample('sample-dirty-codex-nexus.jsonl', sampleCodex(Date.now() - 240_000))}>Load sample dirty Codex/Nexus log</button>
       </div>
+      <button className="textlink" disabled={busy} onClick={() => sample('sample-claude-retry-fix.jsonl', sampleClaude())}>or try a Claude Code sample</button>
       <input ref={input} type="file" accept=".jsonl,.json,.txt" hidden onChange={e => { take(e.target.files?.[0]); e.target.value = ''; }} />
     </div>
     {error && <p className="alert" role="alert">{error}</p>}
@@ -52,60 +53,85 @@ export function Drop({ onSession }: { onSession: (local: LocalSession) => void }
   </>;
 }
 
-interface ReviewProps { local: LocalSession; onReset: () => void; onPreview: (bundle: RunGistBundle) => void; onPublished: (trace: Published) => void }
-function Review({ local, onReset, onPreview, onPublished }: ReviewProps) {
-  const [drafting] = useState(() => new Drafting(local));
+const Side = ({ side, kind }: { side: ScrubSide; kind: 'del' | 'ins' }) => <span>{side.head}{kind === 'del' ? <del>{side.cut}</del> : <ins>{side.cut}</ins>}{side.tail}</span>;
+const OTHER = '\u0000other';
+interface ReviewProps { local: LocalSession; board: string | undefined; onReset: () => void; onPreview: (bundle: RunGistBundle) => void; onPublished: (trace: Published) => void }
+function Review({ local, board, onReset, onPreview, onPublished }: ReviewProps) {
+  const [drafting] = useState(() => new Drafting(local)), [held] = useState(() => boardKeys.list());
   const { title, summary, literals, prompt, basePrompt, result } = useSyncExternalStore(drafting.subscribe, drafting.snapshot);
   const [sending, setSending] = useState(false), [failure, setFailure] = useState<string>();
+  const [target, setTarget] = useState(() => !board ? '' : held.some(b => b.slug === board) ? board : OTHER), [slug, setSlug] = useState(board ?? ''), [key, setKey] = useState('');
   const bundle = result?.ok ? result.bundle : undefined, session = local.parsed.session;
   const shownPrompt = prompt ?? (result?.ok && result.promptStep >= 0 ? result.bundle.steps[result.promptStep].prompt ?? '' : '');
   const edited = prompt !== undefined && prompt !== basePrompt;
+  const typed = boardSlug(slug), onBoard: BoardTarget | undefined = target === '' ? undefined : target === OTHER ? (typed && BOARD_KEY.test(key.trim()) ? { slug: typed, key: key.trim() } : undefined) : held.find(b => b.slug === target);
+  const ready = !!bundle && (target === '' || !!onBoard);
+  const rows = bundle ? scrubPreview(local, bundle) : [];
   const publish = async () => {
-    if (!bundle) return;
+    if (!bundle || !ready) return;
     setSending(true); setFailure(undefined);
-    const sent = await publishTrace(bundle).catch((error: unknown) => { if (error instanceof TypeError) return { ok: false as const, status: 0, code: 'NETWORK' }; throw error; });
+    const offline = (error: unknown) => { if (error instanceof TypeError) return { ok: false as const, status: 0, code: 'NETWORK' }; throw error; };
+    let sent = await publishTrace(bundle, onBoard).catch(offline);
+    if (!sent.ok && sent.code === 'TRACE_EXISTS' && onBoard) {
+      const rootHash = await sha256(canonicalJson(bundle)), id = makeTraceId(bundle.title, rootHash), attached = await attachTrace(onBoard, id).catch(offline);
+      sent = attached.ok ? { ok: true, trace: { id, rootHash, board: onBoard.slug } } : attached;
+    }
     setSending(false);
     if (sent.ok) onPublished(sent.trace);
     else setFailure(publishErrors[sent.code] ?? (sent.code === 'NETWORK' ? 'The server could not be reached. Nothing was published.' : `The server refused this run (${sent.code}). Nothing was published.`));
   };
   return <>
-    <p><span className="mono">{local.name}</span> · {num(local.bytes)} bytes · parsed and scrubbed in this tab.</p>
-    <div className="facts">
-      <div className="fact"><small>Agent</small><b>{agentName(session.agent)}</b></div>
-      <div className="fact"><small>Requested model</small><b title={session.requestedModel}>{session.requestedModel}</b></div>
-      <div className="fact"><small>Steps</small><b>{num(local.parsed.steps.length)}</b></div>
-      <div className="fact"><small>Tool calls</small><b>{num(local.parsed.steps.reduce((n, s) => n + s.tools.length, 0))}</b></div>
-    </div>
+    <p><span className="mono">{local.name}</span> · {agentName(session.agent)} on {session.requestedModel} · {plural(local.parsed.steps.length, 'step')} · {plural(local.parsed.steps.reduce((n, s) => n + s.tools.length, 0), 'tool call')}</p>
     <div className="two">
       <label className="field"><span>Title</span><input value={title} maxLength={120} onChange={e => drafting.edit({ title: e.target.value })} /></label>
       <label className="field"><span>Summary</span><input value={summary} maxLength={240} placeholder="One line on what this run built" onChange={e => drafting.edit({ summary: e.target.value })} /></label>
     </div>
-    <label className="field"><span>Prompt preview{edited && <em>edited · will be marked as edited</em>}</span><textarea value={shownPrompt} rows={3} onChange={e => drafting.edit({ prompt: e.target.value })} /></label>
-    <label className="field"><span>Also remove (one value per line: names, hostnames, anything private)</span><textarea value={literals} rows={2} placeholder="acme-internal" onChange={e => drafting.edit({ literals: e.target.value })} /></label>
-    {bundle ? <Counts report={bundle.redaction} /> : result && !result.ok ? <p className="alert" role="alert">{parseErrors[result.error] ?? `This session cannot be published as it is (${result.error}).`}</p> : <div className="counts"><div className="rc"><span>Scrubbing…</span></div></div>}
+    {bundle ? (
+      <section className="scrub" aria-label="Scrubbed in this tab">
+        <h4>Scrubbed in this tab<span>{scrubLine(traceFacts(bundle))}</span></h4>
+        {rows.length > 0 && <ul>{rows.map((row, k) => <li key={k}><em>{row.where}</em><Side side={row.before} kind="del" /><Side side={row.after} kind="ins" /></li>)}</ul>}
+        <details><summary>Every rule and count</summary><Counts report={bundle.redaction} /></details>
+      </section>
+    ) : result && !result.ok ? <p className="alert" role="alert">{parseErrors[result.error] ?? `This session cannot be published as it is (${result.error}).`}</p> : <div className="scrub"><h4>Scrubbing…</h4></div>}
+    <details className="edits">
+      <summary>Edit the prompt or remove more values{edited && <em>prompt edited</em>}</summary>
+      <label className="field"><span>Prompt preview{edited && <em>will be marked as edited</em>}</span><textarea value={shownPrompt} rows={3} onChange={e => drafting.edit({ prompt: e.target.value })} /></label>
+      <label className="field"><span>Also remove (one value per line: names, hostnames, anything private)</span><textarea value={literals} rows={2} placeholder="acme-internal" onChange={e => drafting.edit({ literals: e.target.value })} /></label>
+    </details>
     <p className="fine">{local.workspace ? 'Output from any command that named a path outside the session’s working folder is withheld. Your account name from that folder’s path and every email address are removed too.' : 'This log records no working folder, so outputs cannot be checked against a workspace. Only key shapes, home paths, email addresses and your own values are removed.'} A browser import has no repository, so it carries no git diffs or commits.</p>
+    <label className="field"><span>Publish to</span>
+      <select value={target} onChange={e => setTarget(e.target.value)}>
+        <option value="">Unlisted link only</option>
+        {held.map(b => <option key={b.slug} value={b.slug}>Board · {b.name}</option>)}
+        <option value={OTHER}>Another board…</option>
+      </select>
+    </label>
+    {target === OTHER && <div className="two">
+      <label className="field"><span>Board link or slug</span><input value={slug} spellCheck={false} placeholder="platform-team-q1" onChange={e => setSlug(e.target.value)} /></label>
+      <label className="field"><span>Publish key</span><input type="password" value={key} spellCheck={false} autoComplete="off" placeholder="rgb_…" onChange={e => setKey(e.target.value)} /></label>
+    </div>}
     <div className="netline"><i />0 network requests so far{bundle ? ` · ${plural(bundle.steps.length, 'step')} sealed with a SHA-256 chain` : ''}</div>
     {failure && <p className="alert" role="alert">{failure}</p>}
     <div className="modal-f">
       <button className="btn" onClick={onReset}>Choose another file</button>
-      <span className="row" style={{ margin: 0 }}>
+      <span className="row flush">
         <button className="btn" disabled={!bundle} onClick={() => bundle && onPreview(bundle)}>Preview in viewer</button>
-        <button className="btn solid" disabled={!bundle || sending} onClick={() => void publish()}>{sending ? 'Publishing…' : 'Publish unlisted link'}</button>
+        <button className="btn solid" disabled={!ready || sending} onClick={() => void publish()}>{sending ? 'Publishing…' : target === '' ? 'Publish unlisted link' : 'Publish to board'}</button>
       </span>
     </div>
   </>;
 }
 
-interface Props { session: LocalSession | undefined; onSession: (local: LocalSession | undefined) => void; onClose: () => void; onPreview: (bundle: RunGistBundle) => void; onPublished: (trace: Published) => void }
-export function ImportModal({ session, onSession, onClose, onPreview, onPublished }: Props) {
+interface Props { session: LocalSession | undefined; board?: string; onSession: (local: LocalSession | undefined) => void; onClose: () => void; onPreview: (bundle: RunGistBundle) => void; onPublished: (trace: Published) => void; onCopy: (text: string, done: string) => void }
+export function ImportModal({ session, board, onSession, onClose, onPreview, onPublished, onCopy }: Props) {
   useDocumentEvent('keydown', e => { if (e.key === 'Escape') onClose(); });
   return (
     <div className="scrim" onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="import-title">
         <div className="modal-h"><h3 id="import-title">{session ? 'Review before publishing' : 'Import a session'}</h3><button className="x" aria-label="Close" onClick={onClose}><Cross /></button></div>
         <div className="modal-b">
-          {session ? <Review key={session.name + session.parsed.session.rawSha256} local={session} onReset={() => onSession(undefined)} onPreview={onPreview} onPublished={onPublished} />
-            : <><p>Drop a Codex <span className="mono">rollout-*.jsonl</span> or a Claude Code session file. You see exactly what would be published before anything leaves this tab.</p><Drop onSession={onSession} /></>}
+          {session ? <Review key={session.name + session.parsed.session.rawSha256} local={session} board={board} onReset={() => onSession(undefined)} onPreview={onPreview} onPublished={onPublished} />
+            : <><p>Drop a Codex <span className="mono">rollout-*.jsonl</span> or a Claude Code session file. You see exactly what would be published before anything leaves this tab.</p><Drop onSession={onSession} /><AgentCard startOpen={false} onCopy={onCopy} /></>}
         </div>
       </div>
     </div>

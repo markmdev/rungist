@@ -1,5 +1,5 @@
 import { Suspense, use, useState } from 'react';
-import { renderMarkdown, UNTRUSTED_HEADER } from '@rungist/core';
+import { redactionRuleLabel, renderMarkdown, UNTRUSTED_HEADER } from '@rungist/core';
 import type { RunGistBundle, RuleCount } from '@rungist/core';
 import { loadMarkdown } from '../lib/api.js';
 import { day, dur, midHash, num, plural, shortHash, sLabel } from '../lib/format.js';
@@ -7,10 +7,11 @@ import { claimedCommits } from '../lib/github.js';
 import { cumulativeTree, failed, hasAnyChanges, safeRepoUrl, sourceLabel, stepMs } from '../lib/model.js';
 import type { Proof } from '../lib/proof.js';
 import { Diff, Prose } from './Code.js';
-import { Branch, Ring, Shield, Warn } from './icons.js';
+import { Branch, Cross, Ring, Shield, Warn } from './icons.js';
+import { Telemetry, Waterfall } from './Stage.js';
 
-export type Tab = 'changed' | 'agents' | 'proof';
-const tabs: [Tab, string][] = [['changed', 'What Changed'], ['agents', 'For Agents'], ['proof', 'Proof & Privacy']];
+export type Tab = 'changed' | 'tools' | 'telemetry' | 'agents' | 'proof';
+const tabs: [Tab, string][] = [['changed', 'Diff'], ['tools', 'Tools'], ['telemetry', 'Telemetry'], ['agents', 'For Agents'], ['proof', 'Proof & Privacy']];
 
 function Changed({ bundle, index }: { bundle: RunGistBundle; index: number }) {
   const step = bundle.steps[index], files = step.changes?.files ?? [], withDiff = files.filter(f => f.diff);
@@ -77,20 +78,11 @@ function Agents({ bundle, id, edited, onCopy }: { bundle: RunGistBundle; id: str
   </>;
 }
 
-const ruleNames: Record<string, string> = {
-  'workspace-path': 'Workspace paths → ./', 'outside-path': 'Outside paths → [OUTSIDE_WORKSPACE]', 'home-path': 'Home paths → ~/', literal: 'Publisher’s own values', 'email-address': 'Email addresses',
-  'api-token': 'API tokens', bearer: 'Bearer tokens', 'aws-key': 'AWS keys', 'google-key': 'Google keys', jwt: 'JWTs', 'private-key': 'Private keys', 'secret-assignment': 'KEY=value secrets',
-  reasoning: 'Reasoning blobs', world_state: 'World state', 'unlisted-record': 'Record types not on the allow-list', 'developer-message': 'Developer messages', 'creator_*': 'Creator account fields',
-  base_instructions: 'Base instructions', rate_limits: 'Rate-limit and credit fields', response_id: 'Raw response ids', sidechain: 'Subagent side chains', 'duplicate-tool-call': 'Duplicate tool calls',
-  developer_instructions: 'Developer instructions', root_turn_id: 'Root turn ids', 'invalid-jsonl': 'Unreadable lines', 'non-main-chain': 'Abandoned branches', 'meta-message': 'Meta messages',
-  'unlisted-role': 'Message roles not on the allow-list', 'publisher-prompt-override': 'Prompts replaced by the publisher', agent_id: 'Agent ids',
-  accountUuid: 'Account ids', organizationUuid: 'Organization ids', sessionId: 'Session ids', requestId: 'Request ids', turn_id: 'Turn ids', thread_id: 'Thread ids', session_id: 'Session ids',
-};
 const total = (rows: RuleCount[]) => rows.reduce((n, r) => n + r.count, 0);
 export function Counts({ report }: { report: RunGistBundle['redaction'] }) {
   const group = (label: string, rows: RuleCount[]) => <>
     <div className="rc"><span>{label}</span><b>{num(total(rows))}</b></div>
-    {rows.map(r => <div className="rc sub" key={r.rule}><span>{ruleNames[r.rule] ?? r.rule}</span><b>{num(r.count)}</b></div>)}
+    {rows.map(r => <div className="rc sub" key={r.rule}><span>{redactionRuleLabel(r.rule)}</span><b>{num(r.count)}</b></div>)}
   </>;
   return <div className="counts">
     <div className="rc"><span>Outputs withheld · outside the workspace</span><b>{num(report.withheldOutputs)}</b></div>
@@ -176,16 +168,23 @@ function ProofPane({ proof, id, local }: { proof: Proof; id: string | undefined;
   </>;
 }
 
-interface Props { proof: Proof; id: string | undefined; local: boolean; index: number; tab: Tab; onTab: (tab: Tab) => void; onCopy: (text: string, toast: string) => void; ref: React.Ref<HTMLElement> }
-export function Drawer({ proof, id, local, index, tab, onTab, onCopy, ref }: Props) {
-  return (
-    <aside className="drawer" ref={ref}>
-      <div className="tabs" role="tablist" aria-label="Details">{tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => onTab(key)}>{label}</button>)}</div>
+interface Props { proof: Proof; id: string | undefined; local: boolean; index: number; call: number; tab: Tab; onTab: (tab: Tab) => void; onStep: (step: number) => void; onClose: () => void; onCopy: (text: string, toast: string) => void }
+export function Drawer({ proof, id, local, index, call, tab, onTab, onStep, onClose, onCopy }: Props) {
+  const bundle = proof.bundle;
+  return <>
+    <div className="veil" onClick={onClose} />
+    <aside className="drawer" role="dialog" aria-label="Inspector">
+      <div className="drawer-h">
+        <div className="tabs" role="tablist" aria-label="Details">{tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => onTab(key)}>{label}</button>)}</div>
+        <button className="x" aria-label="Close inspector" onClick={onClose}><Cross /></button>
+      </div>
       <div className="panel">
-        {tab === 'changed' && <Changed bundle={proof.bundle} index={index} />}
-        {tab === 'agents' && <Suspense fallback={<p className="lead">Loading the playbook…</p>}><Agents bundle={proof.bundle} id={id} edited={proof.tampered !== undefined} onCopy={onCopy} /></Suspense>}
+        {tab === 'changed' && <Changed bundle={bundle} index={index} />}
+        {tab === 'tools' && <Waterfall step={bundle.steps[index]} index={index} call={call} />}
+        {tab === 'telemetry' && <Telemetry bundle={bundle} index={index} onStep={onStep} />}
+        {tab === 'agents' && <Suspense fallback={<p className="lead">Loading the playbook…</p>}><Agents bundle={bundle} id={id} edited={proof.tampered !== undefined} onCopy={onCopy} /></Suspense>}
         {tab === 'proof' && <ProofPane proof={proof} id={id} local={local} />}
       </div>
     </aside>
-  );
+  </>;
 }

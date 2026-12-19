@@ -22,3 +22,7 @@ export const Split = () => icon(14, <><rect x="1.5" y="2.500" width="11" height=
 export const Warn = () => icon(14, <><path d="M7 1.800 13 12H1L7 1.800Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><path d="M7 5.800v2.900M7 10.300v.1" {...stroke} strokeWidth={1.4} /></>);
 export const Branch = () => icon(14, <><circle cx="3.500" cy="3" r="1.500" stroke="currentColor" strokeWidth="1.3" /><circle cx="3.500" cy="11" r="1.500" stroke="currentColor" strokeWidth="1.3" /><circle cx="10.500" cy="5" r="1.500" stroke="currentColor" strokeWidth="1.3" /><path d="M3.500 4.500v5M10.500 6.500c0 2-2 2.500-7 3" {...stroke} strokeWidth={1.3} /></>);
 export const Ring = () => icon(14, <circle cx="7" cy="7" r="4.800" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2 2.400" />);
+export const Share = () => icon(14, <path d="M7 8.500V1.800m0 0L4.500 4.300M7 1.800l2.500 2.500M3.500 6.500h-.3A1.200 1.200 0 0 0 2 7.700v3.600a1.200 1.200 0 0 0 1.200 1.200h7.600a1.200 1.200 0 0 0 1.200-1.200V7.700a1.200 1.200 0 0 0-1.200-1.200h-.3" {...stroke} strokeWidth={1.4} />);
+export const Prev = () => icon(14, <path d="M8.500 3.500 5 7l3.500 3.500" {...stroke} />);
+export const Next = () => icon(14, <path d="M5.500 3.500 9 7l-3.500 3.500" {...stroke} />);
+export const Plus = () => icon(14, <path d="M7 2.500v9M2.500 7h9" {...stroke} />);

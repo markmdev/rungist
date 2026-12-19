@@ -1,96 +1,86 @@
 import { useState } from 'react';
 import type { RunGistBundle, RunStep } from '@rungist/core';
 import { clipWords, dur, num, plural, sLabel, share, short } from '../lib/format.js';
-import { agentName, assetUrl, commandOf, failed, inputTokens, priorShot, promptOwner, recovered, runMs, safeRepoUrl, sourceLabel, stepMs, sumUsage } from '../lib/model.js';
+import { agentName, assetUrl, commandOf, failed, inputTokens, priorShot, promptOwner, recovered, resultOf, runMs, safeRepoUrl, stepMs, sumUsage } from '../lib/model.js';
 import type { ReelCall } from '../lib/model.js';
 import type { Player, Snapshot } from '../lib/player.js';
 import { scrollIntoBox } from '../lib/scroll.js';
-import { Diff, Inline, Prose } from './Code.js';
+import { Inline, Prose } from './Code.js';
 import { Compare } from './Compare.js';
 import { Split } from './icons.js';
 import { NexusCard } from './Nexus.js';
 import { Transport } from './Reel.js';
 
-export type Mode = 'evolution' | 'waterfall' | 'telemetry';
-const modes: [Mode, string][] = [['evolution', 'Evolution'], ['waterfall', 'Tool Waterfall'], ['telemetry', 'Telemetry']];
 const glyph: Record<string, string> = { shell: '›', file: '✎', search: '⌕', web: '↗', image: '◩', mcp: '◇', other: '·' };
 const capturedBy = { agent: 'captured by the agent', 'rungist-checkpoint': 'rungist checkpoint', backfill: 'rendered later from the commit' } as const;
 
-function Prompt({ bundle, step }: { bundle: RunGistBundle; step: number }) {
+function Prompt({ bundle, step, nexus, onTelemetry }: { bundle: RunGistBundle; step: number; nexus: string | undefined; onTelemetry: () => void }) {
   const [open, setOpen] = useState(false);
   const owner = promptOwner(bundle.steps, step), total = bundle.steps.filter(s => s.prompt !== undefined).length;
-  if (owner < 0) return <div className="prompt"><div className="eyebrow"><span>Prompt</span></div><p className="none">No prompt is recorded before this step.</p></div>;
+  const chip = nexus && <button className="nx-chip" title="Open telemetry for this run’s Fireworks Nexus sessions" onClick={onTelemetry}><i className="nx-mark" />{nexus}</button>;
+  if (owner < 0) return <div className="prompt"><div className="eyebrow"><span>Prompt</span>{chip}</div><p className="none">No prompt is recorded before this step.</p></div>;
   const source = bundle.steps[owner], text = source.prompt ?? '', nth = bundle.steps.slice(0, owner + 1).filter(s => s.prompt !== undefined).length;
   const first = text.split('\n').find(line => line.trim()) ?? '';
   return (
     <div className={`prompt ${open ? 'open' : ''}`}>
       <div className="eyebrow">
-        <span>Prompt {nth} of {total}{owner === step ? '' : ` · still steering since ${sLabel(owner)}`}</span>
-        {source.promptEdited && <span className="edited">edited by the publisher</span>}
-        {text.length > first.length + 1 || first.length > 180 ? <button onClick={() => setOpen(!open)}>{open ? 'Show less' : `Show all ${num(text.length)} characters`}</button> : null}
+        <span>Prompt{total > 1 ? ` ${nth} of ${total}` : ''}{source.promptEdited ? ' · edited by the publisher' : ''}</span>
+        {text.length > first.length + 1 || first.length > 180 ? <button onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Show all'}</button> : null}
+        {chip}
       </div>
       <p>{open ? text : <Inline text={first} />}</p>
     </div>
   );
 }
 
-function Chips({ bundle, step }: { bundle: RunGistBundle; step: RunStep }) {
-  const repo = safeRepoUrl(bundle.sessions[step.session]?.repo?.url), tests = step.checkpoint?.tests;
-  const sha = step.commit?.sha.slice(0, 7);
-  return <>
-    {sha && (repo ? <a className="chip" href={`${repo.replace(/\.git$/, '')}/commit/${step.commit!.sha}`} target="_blank" rel="noopener noreferrer">commit {sha}</a> : <span className="chip">commit {sha}</span>)}
-    {tests && <span className={`chip ${tests.status}`} title={tests.summary}>{tests.summary.trim() ? clipWords(tests.summary.trim(), 48) : `tests ${tests.status}`}</span>}
-  </>;
-}
-
-function Evolution({ bundle, index, compare, onCompare }: { bundle: RunGistBundle; index: number; compare: boolean; onCompare: (on: boolean) => void }) {
+function Visual({ bundle, index, compare }: { bundle: RunGistBundle; index: number; compare: boolean }) {
   const step = bundle.steps[index], shot = step.checkpoint?.asset;
-  const [picked, setPicked] = useState({ step: index, file: 0 });
-  const pick = picked.step === index ? picked.file : 0, setPick = (file: number) => setPicked({ step: index, file });
   if (shot) {
     const meta = bundle.assets.find(a => a.sha256 === shot), ratio = Math.min(2.4, Math.max(1.25, meta ? meta.width / meta.height : 1.6));
     const before = priorShot(bundle.steps, index), caption = step.checkpoint?.caption?.trim() || step.title;
-    return <>
+    return (
       <div className="shot">
         {compare && before >= 0
           ? <Compare ratio={ratio} before={{ step: before, src: assetUrl(bundle.steps[before].checkpoint!.asset!) }} after={{ step: index, src: assetUrl(shot), alt: caption }} />
           : <div className="frame" style={{ '--ar': ratio }}><img key={shot} src={assetUrl(shot)} alt={caption} /></div>}
       </div>
-      <div className="cap">
-        <span className="txt" title={caption}>{caption}</span>
-        <span className="chip">{capturedBy[step.checkpoint!.capturedBy]}</span>
-        <Chips bundle={bundle} step={step} />
-        {before >= 0 && <button className="hold" aria-pressed={compare} onClick={() => onCompare(!compare)}><Split />{compare ? 'Hide compare' : `Compare with ${sLabel(before)}`}</button>}
-      </div>
-    </>;
+    );
   }
-  const files = step.changes?.files ?? [], withDiff = files.filter(f => f.diff), shown = withDiff[Math.min(pick, withDiff.length - 1)];
-  if (shown) return <>
-    <div className="codeview">
-      <div className="cv-side">
-        <h5>Changed in {sLabel(index)} · {plural(files.length, 'file')}</h5>
-        {files.map(f => {
-          const at = withDiff.indexOf(f), mark = <em className={`st ${f.status[0]}`}>{f.status === 'added' ? '+' : f.status === 'deleted' ? '−' : '~'}</em>;
-          const body = <>{mark}<span><bdi>{f.path}</bdi></span>{f.additions > 0 && <i>+{f.additions}</i>}</>;
-          return at >= 0 ? <button key={f.path} className={`frow ${f === shown ? 'on' : ''}`} title={f.path} onClick={() => setPick(at)}>{body}</button> : <div key={f.path} className="frow" title={`${f.path} · diff not included`}>{body}</div>;
-        })}
-      </div>
-      <Diff diff={shown.diff!} />
-    </div>
-    <div className="cap"><span className="txt">No screenshot at this step. Showing what changed: <span className="mono">{shown.path}</span></span><span className="chip" title={sourceLabel[step.changes!.source]}>source · {step.changes!.source}</span><Chips bundle={bundle} step={step} /></div>
-  </>;
-  const said = step.messages.find(m => m.trim()) ?? step.checkpoint?.caption ?? step.commit?.message ?? step.prompt;
-  return <>
-    <div className="codeview solo"><div className="story">
-      {said && <p><Prose text={clipWords(said, 700)} /></p>}
-      <ol>{step.tools.slice(0, 12).map((call, k) => <li key={k} className={failed(call) ? 'err' : ''}><i>{k + 1}</i><span>{commandOf(call)}</span></li>)}</ol>
+  const said = step.messages.find(m => m.trim()) ?? step.checkpoint?.caption ?? step.commit?.message;
+  return (
+    <div className="storybox"><div className="story">
+      {said && <p><Prose text={clipWords(said, 420)} /></p>}
+      {!said && !step.tools.length && <p className="none">This step is a prompt with no tool calls.</p>}
+      <ol>{step.tools.slice(0, 6).map((call, k) => <li key={k} className={failed(call) ? 'err' : ''}><i>{k + 1}</i><span>{commandOf(call)}</span><b>{resultOf(call)}</b></li>)}</ol>
+      {step.tools.length > 6 && <small>{plural(step.tools.length - 6, 'more tool call')} in the inspector</small>}
     </div></div>
-    <div className="cap"><span className="txt">No screenshot and no recorded diff at this step. {step.tools.length ? 'Showing its tool calls.' : 'Showing what the log holds.'}</span><Chips bundle={bundle} step={step} /></div>
-  </>;
+  );
+}
+
+function Summary({ bundle, index, compare, onCompare, onInspect }: { bundle: RunGistBundle; index: number; compare: boolean; onCompare: (on: boolean) => void; onInspect: () => void }) {
+  const step = bundle.steps[index], files = step.changes?.files ?? [], repo = safeRepoUrl(bundle.sessions[step.session]?.repo?.url), sha = step.commit?.sha.slice(0, 7);
+  const before = step.checkpoint?.asset ? priorShot(bundle.steps, index) : -1, tests = step.checkpoint?.tests;
+  const plus = files.reduce((n, f) => n + f.additions, 0), minus = files.reduce((n, f) => n + f.deletions, 0);
+  const facts: React.ReactNode[] = files.length ? [plural(files.length, 'file'), `+${num(plus)} −${num(minus)}`] : [plural(step.tools.length, 'tool call'), dur(stepMs(step))];
+  if (sha) facts.push(repo ? <a href={`${repo.replace(/\.git$/, '')}/commit/${step.commit!.sha}`} target="_blank" rel="noopener noreferrer">commit {sha}</a> : `commit ${sha}`);
+  if (tests) facts.push(<span className={tests.status} title={tests.summary}>tests {tests.status}</span>);
+  if (step.checkpoint?.asset && step.checkpoint.capturedBy !== 'agent') facts.push(`screenshot ${capturedBy[step.checkpoint.capturedBy]}`);
+  return (
+    <div className="sum">
+      <div className="sum-t">
+        <h2 title={step.title}><em>{sLabel(index)}</em>{clipWords(step.title, 88)}</h2>
+        <p>{facts.map((fact, k) => <span key={k}>{fact}</span>)}</p>
+      </div>
+      <div className="sum-a">
+        {before >= 0 && <button className="btn" aria-pressed={compare} onClick={() => onCompare(!compare)}><Split />{compare ? 'Hide compare' : `Compare with ${sLabel(before)}`}</button>}
+        <button className="btn" onClick={onInspect}>Inspect Diff &amp; Tools</button>
+      </div>
+    </div>
+  );
 }
 
 const followCall = (row: HTMLButtonElement | null): void => { if (row) scrollIntoBox(row, row.parentElement?.parentElement, { top: 80, left: 0 }, 30); };
-function Waterfall({ step, index, call }: { step: RunStep; index: number; call: number }) {
+export function Waterfall({ step, index, call }: { step: RunStep; index: number; call: number }) {
   const [opened, setOpened] = useState<{ step: number; call: number }>();
   const open = opened?.step === index ? opened.call : undefined, setOpen = (k: number | undefined) => setOpened(k === undefined ? undefined : { step: index, call: k });
   const span = Math.max(1, step.tools.reduce((ms, t) => ms + (t.durationMs ?? 0), 0)), timed = step.tools.some(t => t.durationMs !== undefined);
@@ -119,7 +109,7 @@ function Waterfall({ step, index, call }: { step: RunStep; index: number; call: 
   );
 }
 
-function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; index: number; onStep: (step: number) => void }) {
+export function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; index: number; onStep: (step: number) => void }) {
   const run = sumUsage(bundle.sessions.map(s => s.usage)), here = bundle.steps[index].usage, fails = recovered(bundle);
   const max = Math.max(1, ...bundle.steps.map(s => inputTokens(s.usage) + s.usage.outputTokens)), h = (n: number) => `${n / max * 100}%`;
   return (
@@ -157,25 +147,17 @@ function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; index: nu
   );
 }
 
-interface Props { bundle: RunGistBundle; calls: ReelCall[]; metric: 'time' | 'output' | 'none'; player: Player; now: Snapshot; mode: Mode; onMode: (mode: Mode) => void; compare: boolean; onCompare: (on: boolean) => void; banner?: React.ReactNode }
-export function Stage({ bundle, calls, metric, player, now, mode, onMode, compare, onCompare, banner }: Props) {
-  const step = bundle.steps[now.step];
+interface Props { bundle: RunGistBundle; calls: ReelCall[]; player: Player; now: Snapshot; compare: boolean; onCompare: (on: boolean) => void; nexus: string | undefined; onInspect: () => void; onTelemetry: () => void; banner?: React.ReactNode }
+export function Stage({ bundle, calls, player, now, compare, onCompare, nexus, onInspect, onTelemetry, banner }: Props) {
   return (
-    <section className="stage">
+    <main className="stage">
       {banner}
-      <Prompt bundle={bundle} step={now.step} />
-      <div className="view">
-        <div className="view-h">
-          <h2 title={step.title}><em>{sLabel(now.step)}</em>{clipWords(step.title, 88)}</h2>
-          <div className="seg" role="tablist" aria-label="View">{modes.map(([id, label]) => <button key={id} role="tab" aria-selected={mode === id} onClick={() => onMode(id)}>{label}</button>)}</div>
-        </div>
-        <div className="canvas">
-          {mode === 'evolution' && <Evolution bundle={bundle} index={now.step} compare={compare} onCompare={onCompare} />}
-          {mode === 'waterfall' && <Waterfall step={step} index={now.step} call={now.call} />}
-          {mode === 'telemetry' && <Telemetry bundle={bundle} index={now.step} onStep={i => { player.pause(); player.goto(i); }} />}
-        </div>
+      <div className="focus">
+        <Prompt bundle={bundle} step={now.step} nexus={nexus} onTelemetry={onTelemetry} />
+        <Visual bundle={bundle} index={now.step} compare={compare} />
+        <Summary bundle={bundle} index={now.step} compare={compare} onCompare={onCompare} onInspect={onInspect} />
       </div>
-      <Transport bundle={bundle} calls={calls} metric={metric} player={player} now={now} />
-    </section>
+      <Transport bundle={bundle} calls={calls} player={player} now={now} />
+    </main>
   );
 }

@@ -1,12 +1,18 @@
-import { commitFromOutput, isSafeRepoUrl, isTest } from '@rungist/core';
+import { cacheReadShare, commitFromOutput, isNexusSession, isSafeRepoUrl, isTest } from '@rungist/core';
 import type { FileChange, RunGistBundle, RunStep, SourceSession, ToolCall, Usage } from '@rungist/core';
-import { sLabel, share } from './format.js';
+import { sLabel } from './format.js';
 
 export const failed = (call: ToolCall): boolean => call.exitCode !== undefined && call.exitCode !== 0;
 export const units = (step: RunStep): number => Math.max(1, step.tools.length);
 export const stepMs = (step: RunStep): number => Math.max(0, Date.parse(step.endedAt) - Date.parse(step.startedAt));
 export const runMs = (bundle: RunGistBundle): number => bundle.sessions.reduce((ms, s) => ms + Math.max(0, Date.parse(s.endedAt) - Date.parse(s.startedAt)), 0);
 export const commandOf = (call: ToolCall): string => (call.input.split('\n').find(line => line.trim()) ?? call.name).replace(/\s+/g, ' ').trim().slice(0, 200);
+export function resultOf(call: ToolCall): string {
+  if (failed(call)) return `exit ${call.exitCode}`;
+  if (call.withheld) return 'output withheld';
+  const last = call.output?.split('\n').findLast(line => line.trim())?.replace(/\s+/g, ' ').trim() ?? '';
+  return last.length > 44 ? `${last.slice(0, 43)}…` : last;
+}
 export const assetUrl = (sha256: string): string => `/a/${sha256}`;
 export const safeRepoUrl = (url: string | undefined): string | undefined => isSafeRepoUrl(url) ? url : undefined;
 
@@ -28,12 +34,12 @@ export function sumUsage(usages: readonly Usage[]): Usage {
   return total;
 }
 export const inputTokens = (u: Usage): number => u.freshInputTokens + u.cacheReadTokens;
-export const cachedShare = (u: Usage): string | undefined => inputTokens(u) > 0 ? share(u.cacheReadTokens, inputTokens(u)) : undefined;
+export const cachedShare = cacheReadShare;
 
 export interface NexusSession { index: number; session: SourceSession; tools: number }
 export interface NexusFacts { sessions: NexusSession[]; of: number; providers: string[]; models: string[]; tools: number; usage: Usage }
 export function nexusFacts(bundle: RunGistBundle): NexusFacts | undefined {
-  const sessions = bundle.sessions.flatMap((session, index) => session.provider === 'fireworks-ai' || session.requestedModel.startsWith('nexus/')
+  const sessions = bundle.sessions.flatMap((session, index) => isNexusSession(session)
     ? [{ index, session, tools: bundle.steps.reduce((n, step) => n + (step.session === index ? step.tools.length : 0), 0) }] : []);
   if (!sessions.length) return;
   return {
