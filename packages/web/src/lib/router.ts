@@ -14,7 +14,10 @@ export interface Shell { view: View; featured: Featured[] }
 
 const routeId = (): string | undefined => location.pathname.match(/^\/t\/([^/]+?)\/?$/)?.[1];
 const routeBoard = (): string | undefined => location.pathname.match(/^\/b\/([a-z0-9-]+)\/?$/)?.[1];
-const hashStep = (): number | undefined => { const n = Number(location.hash.match(/^#s(\d+)$/)?.[1]); return Number.isSafeInteger(n) && n > 0 ? n - 1 : undefined; };
+export function stepFromUrl(search: string, hash: string): number | undefined {
+  const digits = hash.match(/^#s(\d{1,6})$/)?.[1] ?? new URLSearchParams(search).get('step')?.match(/^\d{1,6}$/)?.[0];
+  return digits !== undefined && Number(digits) > 0 ? Number(digits) - 1 : undefined;
+}
 
 export class Router {
   readonly player = new Player();
@@ -23,13 +26,22 @@ export class Router {
   private turn = 0;
   private shown = 0;
   private checks = new Map<string, BoardCheck>();
+  private linked: number | undefined;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
   snapshot = (): Shell => this.state;
 
   start(): void {
     window.addEventListener('popstate', () => void this.reload());
+    this.player.subscribe(this.link);
     void this.reload();
   }
+  // WHY: replaceState keeps the address pointing at the step on screen without adding a history entry per step.
+  private link = (): void => {
+    const view = this.state.view, step = this.player.snapshot().step;
+    if (this.linked === undefined || step === this.linked || view.kind !== 'trace' || !view.trace.id || routeId() !== view.trace.id) return;
+    this.linked = step;
+    history.replaceState(history.state, '', `${location.pathname}#s${step + 1}`);
+  };
   go(path: string): void {
     if (location.pathname !== path) history.pushState(null, '', path);
     void this.route();
@@ -96,7 +108,9 @@ export class Router {
   private show(view: View, inPlace = false): void {
     if (view.kind === 'trace') {
       const steps = view.trace.bundle.steps;
-      this.player.load(steps.map(units), Math.min(hashStep() ?? openingStep(steps), steps.length - 1));
+      this.linked = undefined;
+      this.player.load(steps.map(units), Math.min(stepFromUrl(location.search, location.hash) ?? openingStep(steps), steps.length - 1));
+      this.linked = this.player.snapshot().step;
     }
     document.title = view.kind === 'trace' ? `${view.trace.bundle.title} · RunGist` : view.kind === 'board' ? `${view.detail.board.name} · RunGist` : view.kind === 'boards' ? 'Boards · RunGist' : 'RunGist';
     if (!inPlace) window.scrollTo(0, 0);

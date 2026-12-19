@@ -1,4 +1,4 @@
-import { cacheReadShare, validateBundle } from '@rungist/core';
+import { AGENT_NAMES, cacheReadShare, validateBundle } from '@rungist/core';
 import type { BoardDetail, BoardRun, BoardSummary } from './api.js';
 import { verifyChain } from './verify.js';
 
@@ -83,4 +83,21 @@ const csvCell = (value: string | number | null): string => {
 export function auditCsv(audit: BoardAudit): string {
   const columns = ['id', 'url', 'title', 'rootHash', 'steps', 'commits', 'secretsScrubbed', 'valuesScrubbed', 'outputsWithheld', 'nexusCacheReadTokens', 'nexusFreshInputTokens', 'addedAt', 'browserCheck'] as const;
   return [columns.join(','), ...audit.runs.map(run => columns.map(column => csvCell(run[column])).join(','))].join('\r\n') + '\r\n';
+}
+
+function agentsOf(run: BoardRun): string[] {
+  let sessions: unknown;
+  try { sessions = JSON.parse(run.sessions_json ?? '[]'); }
+  catch (error) { if (!(error instanceof SyntaxError)) throw error; return []; }
+  if (!Array.isArray(sessions)) return [];
+  return sessions.flatMap((s: { agent?: unknown; provider?: unknown; requestedModel?: unknown } | null) => [s?.agent, Object.hasOwn(AGENT_NAMES, String(s?.agent)) ? AGENT_NAMES[s?.agent as keyof typeof AGENT_NAMES] : undefined, s?.provider, s?.requestedModel])
+    .filter((value): value is string => typeof value === 'string');
+}
+export function searchRuns(runs: readonly BoardRun[], query: string): readonly BoardRun[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return runs;
+  return runs.filter(run => {
+    const text = [run.title, run.summary, run.id, run.root_hash, run.repo_url ?? '', ...agentsOf(run)].join('\n').toLowerCase();
+    return words.every(word => text.includes(word));
+  });
 }

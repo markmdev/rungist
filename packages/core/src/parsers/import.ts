@@ -2,7 +2,7 @@ import type { RunStep, SourceSession, Usage } from '../schema.js';
 import type { ParsedSession } from './shared.js';
 import { addUsage, number, record, string, timestamp, zeroUsage } from './shared.js';
 
-export type SessionFormat = SourceSession['agent'] | 'aider' | 'gemini' | 'generic-jsonl';
+export type SessionFormat = SourceSession['agent'];
 export interface ImportOptions {
   filename?: string;
   timestamp?: string;

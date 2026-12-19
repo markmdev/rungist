@@ -3,7 +3,7 @@ import { renderMarkdown } from '@rungist/core';
 import { boardKeys, deleteTrace, loadMarkdown, manageTokens } from './lib/api.js';
 import type { Featured } from './lib/api.js';
 import type { LocalSession } from './lib/importer.js';
-import { cachedShare, nexusFacts, reel } from './lib/model.js';
+import { nexusFacts, percent, reel } from './lib/model.js';
 import type { Player } from './lib/player.js';
 import type { Proof, ProofCheck, Trace } from './lib/proof.js';
 import type { Router } from './lib/router.js';
@@ -15,9 +15,10 @@ import { Check } from './components/icons.js';
 import { BoardPage, BoardsPage, NewBoardModal } from './components/Boards.js';
 import { Drop, ImportModal } from './components/Import.js';
 import { PrCard } from './components/PrCard.js';
+import { RecipeView } from './components/RecipeView.js';
+import { ShareKitModal } from './components/ShareKitModal.js';
 import { Stage } from './components/Stage.js';
 import { TopBar } from './components/TopBar.js';
-import type { ShareItem } from './components/TopBar.js';
 
 async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; }
@@ -36,20 +37,21 @@ function Studio({ trace, check, featured, player, notify, onOpen, onHome, onBoar
   const proof = useMemo<Proof>(() => ({ ...state, recompute: check.recompute, tamper: check.tamper, undo: check.undo, checkGithub: check.checkGithub }), [state, check]);
   const bundle = proof.bundle, local = trace.id === undefined;
   const now = useSyncExternalStore(player.subscribe, player.snapshot);
-  const [tab, setTab] = useState<Tab>(), [compare, setCompare] = useState(false), [card, setCard] = useState(false);
+  const [tab, setTab] = useState<Tab>(), [compare, setCompare] = useState(false), [card, setCard] = useState(false), [kit, setKit] = useState(false), [reading, setReading] = useState(false);
   const [token] = useState(() => trace.id ? manageTokens.get(trace.id) : undefined), [shown, setShown] = useState(false), [deleting, setDeleting] = useState(false);
   const strip = useMemo(() => reel(bundle), [bundle]);
   const nexus = useMemo(() => {
-    const facts = nexusFacts(bundle), cached = facts && cachedShare(facts.usage);
+    const facts = nexusFacts(bundle), cached = facts && percent(facts.cacheReadPercent);
     return facts ? `Fireworks Nexus${cached ? ` · ${cached} cached` : ''}` : undefined;
   }, [bundle]);
   useDocumentEvent('keydown', useCallback((e: KeyboardEvent) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('.scrim'))) { setTab(undefined); return; }
-    if (e.target instanceof Element && e.target.closest('input,textarea,select,[role=dialog],[role=slider].divider')) return;
+    // WHY: in the recipe, Space and the arrow keys belong to the page, so they scroll the story.
+    if (reading || (e.target instanceof Element && e.target.closest('input,textarea,select,[role=dialog],[role=slider].divider'))) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); player.pause(); player.nudge(e.key === 'ArrowRight' ? 1 : -1); }
     else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) { e.preventDefault(); player.toggle(); }
-  }, [player]));
+  }, [player, reading]));
   const copy = useCallback((text: string, done: string) => { void copyText(text).then(ok => notify(ok ? done : 'Copy was blocked by the browser')); }, [notify]);
   const step = Math.min(now.step, bundle.steps.length - 1), safe = { ...now, step };
   const copyAgent = () => { void (trace.id && proof.tampered === undefined ? loadMarkdown(trace.id) : Promise.resolve(undefined)).then(text => copy(text ?? renderMarkdown(bundle), 'Playbook copied for your agent')); };
@@ -76,16 +78,21 @@ function Studio({ trace, check, featured, player, notify, onOpen, onHome, onBoar
       </div>
     </div>
   ) : undefined;
-  const share: ShareItem[] = [
-    ...(trace.id ? [{ label: 'Copy Link', hint: `Opens at step ${step + 1}`, run: () => copy(`${location.origin}/t/${trace.id}#s${step + 1}`, 'Link to this step copied') }] : []),
-    { label: 'PR Card', hint: 'A receipt for a pull request', run: () => setCard(true) },
-    { label: 'Copy for Agent', hint: 'This run as a playbook', run: copyAgent },
-  ];
   const github = proof.github && proof.github !== 'running' && proof.github.total > 0 ? { verified: proof.github.verified, total: proof.github.total } : undefined;
+  const show = (recipe: boolean) => { setReading(recipe); window.scrollTo(0, 0); };
+  const timeline = (index: number) => { show(false); player.pause(); player.goto(index); };
   return <>
-    <TopBar current={{ id: trace.id, title: bundle.title, local }} proof={proof} featured={featured} share={share} onOpen={onOpen} onHome={onHome} onBoards={onBoards} onImport={onImport} onSeal={() => { setTab('proof'); proof.recompute(); }} />
-    <Stage bundle={bundle} calls={strip.calls} player={player} now={safe} compare={compare} onCompare={setCompare} nexus={nexus} onInspect={() => setTab('changed')} onTelemetry={() => setTab('telemetry')} {...(banner ? { banner } : {})} />
+    <TopBar current={{ id: trace.id, title: bundle.title, local }} proof={proof} featured={featured} onOpen={onOpen} onHome={onHome} onBoards={onBoards} onImport={onImport} onShare={() => setKit(true)} onSeal={() => { setTab('proof'); proof.recompute(); }} />
+    {banner}
+    <div className="views" role="group" aria-label="View">
+      <button aria-pressed={!reading} onClick={() => show(false)}>Time Machine</button>
+      <button aria-pressed={reading} onClick={() => show(true)}>Read Recipe</button>
+    </div>
+    {reading
+      ? <RecipeView bundle={bundle} onSelectStep={timeline} onOpenCompare={index => { timeline(index); setCompare(true); }} {...(trace.id ? { onOpenShare: () => setKit(true) } : {})} />
+      : <Stage bundle={bundle} calls={strip.calls} player={player} now={safe} compare={compare} onCompare={setCompare} nexus={nexus} onInspect={() => setTab('changed')} onTelemetry={() => setTab('telemetry')} />}
     {tab && <Drawer proof={proof} id={trace.id} local={local} index={step} call={safe.call} tab={tab} onTab={setTab} onStep={i => { player.pause(); player.goto(i); }} onClose={() => setTab(undefined)} onCopy={copy} />}
+    {kit && <ShareKitModal trace={bundle} traceUrl={trace.id ? `${location.origin}/t/${trace.id}` : undefined} step={step} onCopyAgent={copyAgent} onPrCard={() => { setKit(false); setCard(true); }} onClose={() => setKit(false)} />}
     {card && <PrCard bundle={bundle} id={trace.id} github={github} onCopy={copy} onClose={() => setCard(false)} />}
   </>;
 }
@@ -113,7 +120,7 @@ export function App({ router }: { router: Router }) {
     {view.kind === 'loading' && <>{bar()}<div className="skel" role="status">Loading…</div></>}
     {view.kind === 'empty' && <>{bar()}<div className="blank"><div className="blank-in">
       <h1>No featured runs here yet</h1>
-      <p>RunGist turns a Codex or Claude Code session into a replayable, redacted, tamper-evident build receipt. Drop a session to see yours, or hand the prompt below to your agent.</p>
+      <p>RunGist turns a coding-agent session into a replayable, redacted, tamper-evident build receipt. Drop a session to see yours, or hand the prompt below to your agent.</p>
       <Drop onSession={local => { setSession(local); setImporting({ open: true }); }} />
       <AgentCard startOpen onCopy={copy} />
     </div></div></>}

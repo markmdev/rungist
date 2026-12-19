@@ -1,3 +1,4 @@
+import { isNexusSession, measuredUsage } from '@rungist/core';
 import type { RunGistBundle } from '@rungist/core';
 
 export interface TraceCard {
@@ -257,22 +258,26 @@ export function renderOgMetaTags({ title: name, description, url, imageUrl, imag
   ].join('\n');
 }
 
-const isNexus = (session: { provider?: unknown; requestedModel?: unknown }): boolean => session.provider === 'fireworks-ai' || (typeof session.requestedModel === 'string' && session.requestedModel.startsWith('nexus/'));
+const isNexus = (session: unknown): boolean => {
+  const s = session as { provider?: unknown; requestedModel?: unknown; reportedModels?: unknown } | null;
+  return !!s && typeof s.provider === 'string' && typeof s.requestedModel === 'string' && isNexusSession({ provider: s.provider, requestedModel: s.requestedModel,
+    ...(Array.isArray(s.reportedModels) && s.reportedModels.every(m => typeof m === 'string') ? { reportedModels: s.reportedModels } : {}) });
+};
 export function traceCardFromRow(row: TraceCardRow): TraceCard {
   let sessions: unknown = [];
   try { sessions = JSON.parse(row.sessions_json ?? '[]'); } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
   return {
     title: row.title, rootHash: row.root_hash, steps: row.step_count, commits: row.commit_count, checkpoints: row.checkpoint_count,
     freshInputTokens: row.fresh_input_tokens, cacheReadTokens: row.cache_read_tokens,
-    nexus: Array.isArray(sessions) && sessions.length > 0 && sessions.every(s => !!s && typeof s === 'object' && isNexus(s)),
+    nexus: Array.isArray(sessions) && sessions.length > 0 && sessions.every(isNexus),
   };
 }
 export function traceCardFromBundle(bundle: RunGistBundle, rootHash: string): TraceCard {
-  const sum = (key: 'freshInputTokens' | 'cacheReadTokens') => bundle.sessions.reduce((n, s) => n + s.usage[key], 0);
+  const usage = measuredUsage(bundle.sessions);
   return {
     title: bundle.title, rootHash, steps: bundle.steps.length, commits: bundle.steps.filter(s => s.commit).length,
     checkpoints: bundle.steps.filter(s => s.checkpoint || s.kind === 'checkpoint').length,
-    freshInputTokens: sum('freshInputTokens'), cacheReadTokens: sum('cacheReadTokens'),
-    nexus: bundle.sessions.length > 0 && bundle.sessions.every(isNexus),
+    freshInputTokens: usage.freshInputTokens, cacheReadTokens: usage.cacheReadTokens,
+    nexus: bundle.sessions.length > 0 && bundle.sessions.every(isNexusSession),
   };
 }

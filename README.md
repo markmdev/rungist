@@ -4,7 +4,7 @@
 
 Every day someone posts a demo of what a coding agent made, and the first reply is always the same: *how?* The honest answer lives in a session log nobody can share. It is tens of megabytes of JSON, it is full of home-directory paths and API keys, and a screenshot of it proves nothing.
 
-RunGist turns that log into a link. One command, or one drag into the browser, scrubs a Codex or Claude Code session on your machine and publishes a page that reads like a recipe: the prompt, what the product looked like, what the agent committed, and every tool call behind a click. Each step is chained with SHA-256, so anyone who opens the link can recompute the whole run in their own browser and see that nothing was edited after the fact.
+RunGist turns that log into a link. One command, or one drag into the browser, scrubs a coding-agent session on your machine (Codex, Claude Code, Aider, Gemini CLI, or any chat-completions log) and publishes a page that reads like a recipe: the prompt, what the product looked like, what the agent committed, and every tool call behind a click. Each step is chained with SHA-256, so anyone who opens the link can recompute the whole run in their own browser and see that nothing was edited after the fact.
 
 [![The share card for RunGist's own build: 19 steps, 4 commits, 3 checkpoints, 96.1% of input tokens were cache reads on Fireworks Nexus](docs/images/share-card.png)](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe)
 
@@ -26,10 +26,10 @@ RunGist turns that log into a link. One command, or one drag into the browser, s
 
 ### In the browser
 
-1. Open the [self-build trace](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe). Read it top to bottom as a recipe, or replay it step by step with `←` `→` and `Space`.
+1. Open the [self-build trace](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe). Replay it step by step with `←` `→` and `Space`, or switch to `Read Recipe` and read it top to bottom; `Prompts only` leaves just what the builder asked for. Every step has its own link: add `#s12` to open step 12.
 2. Open the seal to watch your browser recompute all 19 step hashes and the root hash with `crypto.subtle`. From the same panel it can ask GitHub directly whether each recorded commit exists with the same committer time.
-3. Press `Import` and drop in a Codex or Claude Code `.jsonl`, or load a built-in sample. The session is parsed and scrubbed inside the tab, and you see exactly what was removed before anything leaves your machine. Nothing is uploaded until you choose to publish.
-4. Press `Share this build` for the card, the post, the badge and the link for agents.
+3. Press `Import` and drop in a session log, or load a built-in sample. It reads Codex and Claude Code `.jsonl`, Aider's `.aider.chat.history.md`, a Gemini CLI session `.json`, and any chat-completions `.jsonl`. The session is parsed and scrubbed inside the tab, and you see exactly what was removed before anything leaves your machine. Nothing is uploaded until you choose to publish.
+4. Press `Share` for the card, the post, the badge, a link to the exact step and the link for agents.
 
 ### From the terminal
 
@@ -45,7 +45,7 @@ rungist publish --title 'Build the feature'
 rungist verify "$RUNGIST_ENDPOINT/t/<trace-id>" --github
 ```
 
-Run inside the repository the agent worked in. Without a session path, `publish` picks the most recently modified local Codex or Claude Code transcript for that repository; pass paths to combine several sessions into one run. `--dry-run --out` writes the scrubbed bundle to a file so you can read it before it is public.
+Run inside the repository the agent worked in. Without a session path, `publish` picks the most recently modified local Codex or Claude Code transcript for that repository; pass paths to combine several sessions into one run, or to publish an Aider history, a Gemini CLI session or a chat-completions log. `--dry-run --out` writes the scrubbed bundle to a file so you can read it before it is public.
 
 While the agent works, record what the product looked like:
 
@@ -65,7 +65,7 @@ Other commands:
 
 ### Proof Boards
 
-A board is one public page at `/b/<slug>` for a team, a cohort or an event. It lists every run with live totals, and `Verify All in Browser` recomputes every run's hash chain in the visitor's browser. `Export JSON` and `Export CSV` download the audit.
+A board is one public page at `/b/<slug>` for a team, a cohort or an event. It lists every run with live totals, and `Verify All in Browser` recomputes every run's hash chain in the visitor's browser. The search box filters the runs by title, summary, agent, model, repository or hash. `Export JSON` and `Export CSV` download the audit.
 
 ```sh
 curl -sS -X POST "$RUNGIST_ENDPOINT/api/boards" -H 'Content-Type: application/json' \
@@ -87,12 +87,13 @@ To post it automatically, copy [`.github/rungist-pr-receipt.example.yml`](.githu
 
 ## Share kit
 
-Every published trace has four ways out:
+Every published trace has five ways out:
 
 | | |
 | --- | --- |
 | **Card** | `/t/<trace-id>/card.svg`, a 1200 × 630 card drawn by the Worker from the stored facts. `Download PNG receipt` renders it in your browser at 2400 × 1260, ready to attach to a post. |
 | **Post** | A post for X that fits the limit and quotes only numbers measured from the run. |
+| **Step link** | `/t/<trace-id>#s12` opens the run at step 12. `?step=12` works too, and the address follows you as you step. |
 | **Badge** | `[![RunGist verified](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>/badge.svg)](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>)` ![RunGist badge: 19 steps, 4 commits, 96.1% cached](docs/images/badge.svg) |
 | **For agents** | `/t/<trace-id>.md` is the same run as Markdown: paste the link into any coding agent to repeat or review the work. `/t/<trace-id>.json` is the canonical bundle. |
 
@@ -128,7 +129,7 @@ RunGist is careful about this, because a proof product that overstates its proof
 - Chain every step: `hash[i] = SHA-256(hash[i-1] + canonical JSON of step i)`. The trace ID ends in the first 16 hex characters of the root hash, so a link names exactly one record.
 - Refuse a bundle whose chain does not recompute, at publish and again in every viewer's browser.
 - Scrub on your machine, before upload: private keys, bearer tokens, vendor API tokens, AWS and Google keys, JWTs, `SECRET=`-style assignments, email addresses, and home-directory paths. Paths inside the repository become relative. A tool call that names a path outside the workspace is withheld whole.
-- Show the redaction counts on the published page, and refuse to store a bundle that still contains a recognizable secret.
+- Show the redaction counts on the published page. The CLI, the browser import and the Worker each scan the finished bundle and refuse one that still holds a credential, an email address or a path outside the workspace. The refusal names the kind of value and where it is, never the value.
 - Serve the viewer under a strict Content Security Policy: no inline script or style, no third-party origin except `api.github.com`.
 
 **It does not**
@@ -148,7 +149,7 @@ npm link --workspace @rungist/cli
 
 | Package | What is in it |
 | --- | --- |
-| `packages/core` | The bundle schema, Codex and Claude Code parsers, workspace redaction, validation, the hash chain and the Markdown renderer. |
+| `packages/core` | The bundle schema, the five session parsers, run comparison, workspace redaction and the leak scan, validation, the hash chain and the Markdown renderer. |
 | `packages/cli` | `checkpoint`, `publish`, `backfill`, `verify`, `pr-comment` and `delete`. |
 | `packages/worker` | The Cloudflare Worker: D1 for metadata, R2 for bundles and images, share cards and badges. |
 | `packages/web` | The viewer (React and Vite). `npm run build` writes it into `packages/worker/public`, which the Worker serves. |

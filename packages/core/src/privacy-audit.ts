@@ -3,7 +3,6 @@ import { createRedactor, scanTextForSecrets } from './redact.js';
 import type { RedactOptions } from './redact.js';
 
 export interface PrivacyOptions extends RedactOptions {
-  sensitiveFilenames?: readonly string[];
   allowSyntheticEmails?: boolean;
 }
 export type LeakCategory = 'email' | 'credential' | 'authorization' | 'url-credentials' | 'high-entropy' |
@@ -87,6 +86,10 @@ function paths(text: string, root: string | undefined, hide: Replace, outsideNam
     if (/^\/(?!home\/|users\/)[\w:-]+(?:\/[\w:-]+)*$/i.test(raw) &&
       /\b(?:fetch|route|get|post|put|patch|delete)\(\s*["'\x60]$/i.test(before)) continue;
     if (/[=(,:]\s*$/.test(before) && /^\/\[[^\]\r\n]+\]\/[dgimsuvy]*$/.test(raw)) continue;
+    // WHY: inside sed's s/old/new/ an unescaped slash is a delimiter, so what follows it is never a path.
+    if (/(?:^|[\s'"\x60;{])s\/(?:[^/\s\\]|\\.)*(?:\/(?:[^/\s\\]|\\.)*)?$/.test(before) && !/^\/(?:Users|home)\//i.test(raw)) continue;
+    // WHY: `</div>` and `/>` are markup, which web transcripts are full of, and no file path is written that way.
+    if (text[end] === '>' && (raw === '/' || text[start - 1] === '<' && /^\/[A-Za-z][\w:.-]*$/.test(raw))) continue;
     if (!quoted) end += spaceTail.exec(text.slice(end))?.[0].length ?? 0;
     pattern.lastIndex = end;
     const path = text.slice(start, end).replace(/["'\x60]/g, '').replaceAll('\\ ', ' ').replace(/^file:\/\/(?:localhost)?/i, '');
@@ -112,12 +115,13 @@ export function referencesOutsidePath(text: string, repoRoot?: string): boolean 
   return outside;
 }
 
-export function scrubForPublisher(text: string, options: PrivacyOptions, record: (rule: string, replacement: string) => string): string {
+export function scrubForPublisher(text: string, options: PrivacyOptions, record: (rule: string, replacement: string) => string, code = false): string {
   return scrubPrivacyExtras(text, options, rule => record(rule === 'email' ? 'email-address' : rule,
-    rule === 'outside-path' ? '[OUTSIDE_WORKSPACE]' : '[REDACTED]'));
+    rule === 'outside-path' ? '[OUTSIDE_WORKSPACE]' : '[REDACTED]'), code);
 }
 
-function scrubPrivacyExtras(text: string, options: PrivacyOptions, record: (category: LeakCategory, replacement: string) => string): string {
+// WHY: a diff is source code, where regex literals, route strings and env lookups look like paths and assignments. Code keeps the exact-shape rules only.
+function scrubPrivacyExtras(text: string, options: PrivacyOptions, record: (category: LeakCategory, replacement: string) => string, code = false): string {
   const hide = (category: LeakCategory) => record(category, '[REDACTED:' + category + ']');
   text = text.replace(authUrl, (_, scheme: string) => { hide('url-credentials'); return scheme; });
   text = text.replace(authorization, (value: string, offset: number, source: string) => {
@@ -125,42 +129,45 @@ function scrubPrivacyExtras(text: string, options: PrivacyOptions, record: (cate
       !basicCredentials(value.slice(5).trim())) return value;
     return hide('authorization');
   });
-  text = text.replace(assignment, (_, key: string, value: string) => {
+  if (!code) text = text.replace(assignment, (_, key: string, value: string) => {
     const placeholder = hide('credential');
     if (/=\s*$/.test(key)) return '[REDACTED]';
     const delimiter = /^["']/.test(value) ? value[0] : '';
     return key + delimiter + placeholder + delimiter;
   });
   const namesOutside = new Set(options.sensitiveFilenames);
-  text = paths(text, options.repoRoot, hide, namesOutside);
+  if (!code) text = paths(text, options.repoRoot, hide, namesOutside);
   const diff = /^@@ .+ @@/m.test(text);
-  if (text.includes('@')) text = text.replace(email, (address: string, offset: number, source: string) => {
-    const tail = source.slice(offset + address.length);
+  if (text.includes('@')) text = text.replace(email, (match: string, offset: number, source: string) => {
+    // WHY: the address grammar allows a leading quote, but in a transcript it is the shell's or the prose's opening quote.
+    const opening = /^['\x60]+/.exec(match)?.[0] ?? '', address = match.slice(opening.length), tail = source.slice(offset + match.length);
     if (remote.test(address) && (/^:[\w.~%/-]+\/[\w.~%/-]+/.test(tail) ||
-      (source.slice(Math.max(0, offset - 6), offset) === 'ssh://' && /^[/:]/.test(tail)))) return address;
-    if (options.allowSyntheticEmails && /\.(?:test|example)$/i.test(address)) return address;
-    const marker = diff && (offset === 0 || source[offset - 1] === '\n') && /^[+-]/.test(address) ? address[0] : '';
-    return marker + hide('email');
+      (source.slice(Math.max(0, offset - 6), offset) === 'ssh://' && /^[/:]/.test(tail)))) return match;
+    if (options.allowSyntheticEmails && /\.(?:test|example)$/i.test(address)) return match;
+    const marker = !opening && diff && (offset === 0 || source[offset - 1] === '\n') && /^[+-]/.test(address) ? address[0] : '';
+    return opening + marker + hide('email');
   });
   text = text.replace(prefixed, () => hide('credential'));
   for (const [values, category] of [[[...namesOutside], 'sensitive-filename'], [options.literalValues, 'literal']] as const) {
     const names = [...new Set(values?.filter(Boolean))].sort((a, b) => b.length - a.length);
     if (names.length) {
-      const pattern = names.map(s => category === 'sensitive-filename' ? s.split(' ').map(escape).join('(?: |\\\\ |%20)') : escape(s)).join('|');
+      // WHY: a short publisher value such as an account name is matched as a whole word, so "ada" leaves "adapter" alone.
+      const pattern = names.map(s => category === 'sensitive-filename' ? s.split(' ').map(escape).join('(?: |\\\\ |%20)')
+        : s.length <= 8 && /^[A-Za-z0-9_-]+$/.test(s) ? `\\b${escape(s)}\\b` : escape(s)).join('|');
       text = text.replace(new RegExp(pattern, category === 'sensitive-filename' ? 'gi' : 'g'), () => hide(category));
     }
   }
-  return text.replace(opaque, value => highEntropy(value) ? hide('high-entropy') : value);
+  return code ? text : text.replace(opaque, value => highEntropy(value) ? hide('high-entropy') : value);
 }
 
-export function auditAndScrubText(text: string, options: PrivacyOptions = {}): { text: string; findings: LeakFinding[] } {
+export function auditAndScrubText(text: string, options: PrivacyOptions = {}, code = false): { text: string; findings: LeakFinding[] } {
   const findings: LeakFinding[] = [];
   const hide = (category: LeakCategory, redactedPreview: string) => {
     const severity = category === 'email' || category.endsWith('-path') ? 'medium' : 'high';
     findings.push({ category, severity, location: '$', redactedPreview });
     return redactedPreview;
   };
-  text = scrubPrivacyExtras(text, options, hide);
+  text = scrubPrivacyExtras(text, options, hide, code);
   if (!scanTextForSecrets(text).ok) {
     const report = newReport(), base = createRedactor({}, report);
     text = base.text(text);
@@ -176,12 +183,12 @@ const fields = new Set(('title summary sessions steps assets redaction playbook 
 export function scanTraceForLeaks(trace: unknown, options: PrivacyOptions = {}): LeakFinding[] {
   const findings: LeakFinding[] = [], seen = new WeakSet<object>();
   const pending: { value: unknown; location: string }[] = [{ value: trace, location: '$' }];
-  function inspect(text: string, location: string) {
-    for (const hit of auditAndScrubText(text, options).findings) findings.push({ ...hit, location });
+  function inspect(text: string, location: string, code = false) {
+    for (const hit of auditAndScrubText(text, options, code).findings) findings.push({ ...hit, location });
   }
   while (pending.length) {
     const { value, location } = pending.pop()!;
-    if (typeof value === 'string') inspect(value, location);
+    if (typeof value === 'string') inspect(value, location, /\.changes\.files\[\d+\]\.diff$/.test(location));
     if (!value || typeof value !== 'object' || seen.has(value)) continue;
     seen.add(value);
     if (Array.isArray(value)) {
@@ -201,4 +208,8 @@ export function scanTraceForLeaks(trace: unknown, options: PrivacyOptions = {}):
     }
   }
   return findings;
+}
+export function describeLeaks(findings: readonly LeakFinding[], limit = 5): string {
+  const shown = findings.slice(0, limit).map(f => `${f.category} (${f.severity}) at ${f.location}`);
+  return `${findings.length} unscrubbed ${findings.length === 1 ? 'value' : 'values'}: ${shown.join('; ')}${findings.length > limit ? `; and ${findings.length - limit} more` : ''}`;
 }

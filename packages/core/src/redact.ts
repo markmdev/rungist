@@ -1,6 +1,10 @@
 import { assistantTitle, commitTitle, titleFor, truncateWords } from './parsers/shared.js';
 import { MAX_DIFF_BYTES, MAX_TOOL_IO_BYTES, byteLength, truncateBytes } from './limits.js';
+import { referencesOutsidePath, scrubForPublisher } from './privacy-audit.js';
 import type { RedactionReport, RunGistBundle, ToolCall } from './schema.js';
+
+export { auditAndScrubText, describeLeaks, scanTraceForLeaks } from './privacy-audit.js';
+export type { LeakCategory, LeakFinding, PrivacyOptions } from './privacy-audit.js';
 
 const rules: [string, string][] = [
   ['private-key', String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`],
@@ -20,7 +24,6 @@ export function scanTextForSecrets(rawText: string): { ok: boolean; rule?: strin
 }
 
 const emailPattern = /\b[A-Za-z0-9_][A-Za-z0-9._%+'-]*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}(?![\w-]|\.[\w-])/g;
-const publicNoReply = /[@.]noreply\.github\.com$/i;
 const gitHost = /^git@(?:github\.com|gitlab\.com|bitbucket\.org)$/i;
 const boundary = String.raw`(?:^|[\s"'\x60=(:,;|<>\[+&])`;
 const barePart = String.raw`(?:\\ |[^\s"'\x60<>()\[\],;|&])`;
@@ -80,18 +83,14 @@ export function isOutsideWorkspace(repoRoot: string, input: string, output: stri
   }
   return false;
 }
-export interface RedactOptions { repoRoot?: string; literalValues?: readonly string[] }
+export interface RedactOptions { repoRoot?: string; literalValues?: readonly string[]; sensitiveFilenames?: readonly string[] }
 export function createRedactor(options: RedactOptions, report: RedactionReport) {
   const counts = new Map(report.replaced.map(({ rule, count }) => [rule, count]));
-  const literals = [...new Set(options.literalValues?.filter(Boolean))].sort((a, b) => b.length - a.length);
-  const literalPattern = literals.length ? new RegExp(literals.map(s => {
-    const escaped = s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return s.length <= 8 && /^[A-Za-z0-9_-]+$/.test(s) ? `\\b${escaped}\\b` : escaped;
-  }).join('|'), 'g') : undefined;
   const record = (rule: string, replacement: string) => { counts.set(rule, (counts.get(rule) ?? 0) + 1); return replacement; };
-  const literalSet = new Set(literals);
-  function scrub(value: string, cwd?: string, prose = false): string {
+  const literalSet = new Set(options.literalValues);
+  function scrub(value: string, cwd?: string, prose = false, code = false): string {
     const root = options.repoRoot;
+    value = scrubForPublisher(value, options, record, code);
     value = value.replace(prose ? prosePathPattern : pathPattern, (match: string, token?: string, tail?: string) => {
       if (!token) return match;
       const path = pathValue(token);
@@ -110,18 +109,17 @@ export function createRedactor(options: RedactOptions, report: RedactionReport) 
       const groups = args.at(-1) as Record<string, string | undefined>;
       return record(Object.keys(groups).find(k => groups[k] !== undefined)!.replaceAll('_', '-'), '[REDACTED]');
     });
-    // WHY: Browser drafts preselect identities as literals and leave GitHub's public noreply addresses intact.
+    // WHY: a Git SSH remote is shaped like an address but names a public host, so it stays.
     value = value.replace(emailPattern, (email: string, offset: number, text: string) => {
       const before = text.slice(Math.max(0, offset - 6), offset), end = offset + email.length;
-      if (publicNoReply.test(email) || (gitHost.test(email) && (/^:[\w.~%/-]+\/[\w.~%/-]+/.test(text.slice(end)) || (before === 'ssh://' && /^(?:[/:])/.test(text[end] ?? ''))))) return email;
+      if (gitHost.test(email) && (/^:[\w.~%/-]+\/[\w.~%/-]+/.test(text.slice(end)) || (before === 'ssh://' && /^(?:[/:])/.test(text[end] ?? '')))) return email;
       return record(literalSet.has(email) ? 'literal' : 'email-address', '[REDACTED]');
     });
-    value = value.replace(homePattern, (match: string, path?: string) => path ? record('home-path', '~/') : match);
-    return literalPattern ? value.replace(literalPattern, () => record('literal', '[REDACTED]')) : value;
+    return value.replace(homePattern, (match: string, path?: string) => path ? record('home-path', '~/') : match);
   }
   function tool(call: ToolCall, cwd?: string, forceOutside = false): ToolCall {
     const result = { ...call };
-    if (forceOutside || call.withheld === 'outside-workspace' || (options.repoRoot && isOutsideWorkspace(options.repoRoot, call.input, call.output ?? '', cwd))) {
+    if (forceOutside || call.withheld === 'outside-workspace' || referencesOutsidePath(call.input, options.repoRoot) || referencesOutsidePath(call.output ?? '', options.repoRoot) || (options.repoRoot && isOutsideWorkspace(options.repoRoot, call.input, call.output ?? '', cwd))) {
       if (result.output !== undefined) report.withheldOutputs++;
       delete result.output;
       return { ...result, name: scrub(result.name), input: withheldInput, withheld: 'outside-workspace' };
@@ -136,7 +134,7 @@ export function createRedactor(options: RedactOptions, report: RedactionReport) 
     }
     return result;
   }
-  return { text: (value: string) => scrub(value, undefined, true), tool, finish() { report.replaced = [...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([rule, count]) => ({ rule, count })); } };
+  return { text: (value: string) => scrub(value, undefined, true), code: (value: string) => scrub(value, undefined, true, true), tool, finish() { report.replaced = [...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([rule, count]) => ({ rule, count })); } };
 }
 export function redactBundle(bundle: RunGistBundle, options: RedactOptions, cwds: WeakMap<ToolCall, string> = new WeakMap(), outside: WeakSet<ToolCall> = new WeakSet()): RunGistBundle {
   const clean = structuredClone(bundle);
@@ -148,6 +146,8 @@ export function redactBundle(bundle: RunGistBundle, options: RedactOptions, cwds
     session.provider = r.text(session.provider);
     session.requestedModel = r.text(session.requestedModel);
     if (session.cliVersion !== undefined) session.cliVersion = r.text(session.cliVersion);
+    if (session.reportedModels) session.reportedModels = session.reportedModels.map(r.text);
+    if (session.routedModels) session.routedModels = session.routedModels.map(r.text);
     if (session.repo) { session.repo.url = r.text(session.repo.url); session.repo.branch = r.text(session.repo.branch); }
   }
   for (const [i, step] of clean.steps.entries()) {
@@ -168,7 +168,7 @@ export function redactBundle(bundle: RunGistBundle, options: RedactOptions, cwds
     if (step.changes) for (const f of step.changes.files) {
       f.path = r.text(f.path);
       if (f.diff !== undefined) {
-        f.diff = r.text(f.diff);
+        f.diff = r.code(f.diff);
         if (byteLength(f.diff) > MAX_DIFF_BYTES) delete f.diff;
       }
     }

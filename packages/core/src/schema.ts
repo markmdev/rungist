@@ -1,3 +1,5 @@
+import type { Recording } from './parsers/import.js';
+
 export interface RunGistBundle {
   schemaVersion: 'rungist.v1'; title: string; summary: string;
   sessions: SourceSession[]; steps: RunStep[]; assets: Asset[];
@@ -5,8 +7,8 @@ export interface RunGistBundle {
   playbook?: { writtenBy: 'agent' | 'publisher'; markdown: string };
   provenance: { algorithm: 'sha256-chain-v1'; stepHashes: string[] };
 }
-export interface SourceSession {
-  agent: 'codex' | 'claude-code'; provider: string; requestedModel: string;
+export interface SourceSession extends Recording {
+  agent: 'codex' | 'claude-code' | 'aider' | 'gemini' | 'generic-jsonl'; provider: string; requestedModel: string;
   backends?: number; cliVersion?: string; startedAt: string; endedAt: string;
   repo?: { url: string; branch: string; startCommit: string };
   rawSha256: string; usage: Usage;

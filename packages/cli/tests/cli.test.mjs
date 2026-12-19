@@ -268,3 +268,23 @@ await test('pr-comment renders a receipt for a file or a live URL, matches a pul
   await writeFile(file, stored.replace('Receipt run', 'Receipt ruN'));
   await assert.rejects(invoke(repo, 'pr-comment', file), { code: 1 });
 });
+
+await test('publish reads an Aider history and a Gemini session, and refuses a file that is neither', async t => {
+  const { repo } = await setup(t);
+  const fixture = name => fileURLToPath(new URL(`../../core/tests/fixtures/${name}`, import.meta.url));
+  const history = join(repo, '.aider.chat.history.md'), out = join(repo, 'aider.json');
+  await writeFile(history, (await import('../../core/tests/fixtures/session-aider.mjs')).default);
+  const aider = await invoke(repo, 'publish', history, '--dry-run', '--out', out);
+  assert.match(aider.stdout, /1 sessions · \d+ steps/);
+  const bundle = JSON.parse(await readFile(out, 'utf8'));
+  assert.deepEqual([bundle.sessions[0].agent, bundle.sessions[0].timeSource, bundle.sessions[0].cliVersion], ['aider', 'local-clock', '0.86.0']);
+  assert.ok(bundle.sessions[0].unreportedUsage.includes('cacheReadTokens'));
+  assert.equal(bundle.steps.find(s => s.prompt).prompt, 'Add bounded retries\nLeave the timeout alone.');
+  await invoke(repo, 'verify', out);
+  const gemini = join(repo, 'gemini-out.json');
+  await invoke(repo, 'publish', fixture('session-gemini.json'), '--dry-run', '--out', gemini);
+  assert.equal(JSON.parse(await readFile(gemini, 'utf8')).sessions[0].agent, 'gemini');
+  const notes = join(repo, 'notes.txt');
+  await writeFile(notes, 'just some notes\n');
+  await assert.rejects(invoke(repo, 'publish', notes, '--dry-run'), error => /notes\.txt is not a session this build can read/.test(error.stderr) && !/at .*\.js/.test(error.stderr));
+});

@@ -6,16 +6,15 @@ import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
 import { Fit } from './Fit.js';
 import { Chevron, Dots, Logo, Share, Shield, Upload } from './icons.js';
 
-export interface ShareItem { label: string; hint: string; run: () => void }
 interface Current { id: string | undefined; title: string; local: boolean }
 interface Props {
-  current?: Current; proof?: Proof; featured?: Featured[]; crumbs?: string[]; at?: 'boards'; share?: ShareItem[];
-  onOpen?: (id: string) => void; onHome: () => void; onBoards: () => void; onImport: () => void; onSeal?: () => void;
+  current?: Current; proof?: Proof; featured?: Featured[]; crumbs?: string[]; at?: 'boards';
+  onOpen?: (id: string) => void; onHome: () => void; onBoards: () => void; onImport: () => void; onShare?: () => void; onSeal?: () => void;
 }
-export function TopBar({ current, proof, featured = [], crumbs = [], at, share = [], onOpen, onHome, onBoards, onImport, onSeal }: Props) {
+export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen, onHome, onBoards, onImport, onShare, onSeal }: Props) {
   const [menu, setMenu] = useState(false), [more, setMore] = useState(false);
   const close = () => { setMenu(false); setMore(false); };
-  useDocumentEvent('pointerdown', e => { if (!(e.target instanceof Element && e.target.closest('.switch,.menu,.more,.sharebtn,.actmenu'))) close(); }, menu || more);
+  useDocumentEvent('pointerdown', e => { if (!(e.target instanceof Element && e.target.closest('.switch,.menu,.more,.actmenu'))) close(); }, menu || more);
   useDocumentEvent('keydown', e => { if (e.key === 'Escape') close(); }, menu || more);
   const done = proof?.chain && !proof.running && proof.revealed === Infinity && proof.ok !== undefined;
   const unread = proof?.images !== 'checking' && proof?.chain?.linkMatches !== false && !!proof?.images?.unread;
@@ -47,14 +46,14 @@ export function TopBar({ current, proof, featured = [], crumbs = [], at, share =
       <div className="acts">
         <a className="navlink wide" href="/boards" aria-current={at === 'boards' ? 'page' : undefined} onClick={e => { e.preventDefault(); onBoards(); }}>Boards</a>
         <button className="btn wide" onClick={onImport}><Upload />Import</button>
-        {share.length > 0 && <button className="btn wide sharebtn" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore(!more)}><Share />Share</button>}
+        {onShare && <button className="btn wide sharebtn" aria-haspopup="dialog" onClick={onShare}><Share />Share</button>}
         {current && <button className={`seal ${seal.cls}`} title="Open the receipt and recompute the SHA-256 chain in this browser" onClick={onSeal}><Shield mark={seal.mark} /><span className="lbl">{seal.label}</span></button>}
         <button className="more" aria-label="More actions" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore(!more)}><Dots /></button>
         {more && (
           <div className="actmenu" role="menu">
-            <button className="narrow" role="menuitem" onClick={act(onBoards)}><b>Boards</b><small>Runs grouped on one page</small></button>
-            <button className="narrow" role="menuitem" onClick={act(onImport)}><b>Import</b><small>Scrub and publish a session</small></button>
-            {share.map(item => <button key={item.label} role="menuitem" onClick={act(item.run)}><b>{item.label}</b><small>{item.hint}</small></button>)}
+            <button role="menuitem" onClick={act(onBoards)}><b>Boards</b><small>Runs grouped on one page</small></button>
+            <button role="menuitem" onClick={act(onImport)}><b>Import</b><small>Scrub and publish a session</small></button>
+            {onShare && <button role="menuitem" onClick={act(onShare)}><b>Share</b><small>Card, link, badge and PR receipt</small></button>}
           </div>
         )}
       </div>

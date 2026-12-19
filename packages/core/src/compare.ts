@@ -1,3 +1,4 @@
+import { isNexusSession } from './facts.js';
 import { UNTRUSTED_HEADER } from './markdown.js';
 import { toolFiles } from './parsers/shared.js';
 import { auditAndScrubText } from './privacy-audit.js';
@@ -49,14 +50,8 @@ function totals(sessions: readonly Session[]): Totals {
 }
 const distinct = (values: string[]) => [...new Set(values)].sort();
 const models = (values: string[]) => distinct(values.filter(s => s && s !== 'unknown'));
-const nexusModel = (name: string) => /^(?:nexus(?:[/-]|$)|fireworks[/-]nexus(?:[/-]|$))/i.test(name);
-function isNexus(session: Session) {
-  if (nexusModel(session.requestedModel) || /^(?:fireworks[- ]?nexus|nexus)$/i.test(session.provider)) return true;
-  const recorded = session.reportedModels;
-  return session.requestedModel === 'unknown' && recorded?.length && recorded.every(nexusModel);
-}
 export function summarizeNexusTelemetry(trace: Trace) {
-  const sessions = trace.sessions.flatMap((s, index) => isNexus(s) ? [{ index, s }] : []);
+  const sessions = trace.sessions.flatMap((s, index) => isNexusSession(s) ? [{ index, s }] : []);
   const perSession = sessions.map(({ index, s }) => ({
     index, provider: s.provider, requestedModel: s.requestedModel, ...totals([s]),
     reportedModels: models(s.reportedModels ?? []), routedModels: models(s.routedModels ?? []),

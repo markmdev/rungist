@@ -12,5 +12,7 @@ export * from './receipt.js';
 export * from './workflow.js';
 export * from './parsers/codex.js';
 export * from './parsers/claude.js';
+export * from './parsers/auto.js';
+export * from './compare.js';
 export { commitFromOutput, isCheckpoint, isTest, newReport, newStep, zeroUsage } from './parsers/shared.js';
 export type { ParsedSession } from './parsers/shared.js';

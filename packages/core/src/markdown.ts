@@ -13,7 +13,7 @@ export function renderMarkdown(bundle: RunGistBundle): string {
   lines.push('', '## Steps', '', '| Step | Kind | Title | Details | Commit |', '| ---: | --- | --- | --- | --- |');
   for (const s of bundle.steps) {
     const details: string[] = [];
-    if (s.prompt?.trim()) details.push(`Prompt: ${excerpt(s.prompt, 120)}`);
+    if (s.prompt?.trim()) details.push(`Prompt${s.promptEdited ? ' [Edited by publisher]' : ''}: ${excerpt(s.prompt, 120)}`);
     const files = [...new Set(s.changes?.files.map(f => f.path) ?? s.tools.filter(t => !t.withheld).flatMap(toolFiles))];
     const primary = s.tools.find(t => t.category === 'shell' && t.name !== 'write_stdin' && !t.withheld);
     if (files.length) details.push(`Files: ${files.slice(0, 3).map(path => excerpt(path, 80)).join(', ')}${files.length > 3 ? ' …' : ''}`);

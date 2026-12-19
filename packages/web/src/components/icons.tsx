@@ -26,3 +26,4 @@ export const Share = () => icon(14, <path d="M7 8.500V1.800m0 0L4.500 4.300M7 1.
 export const Prev = () => icon(14, <path d="M8.500 3.500 5 7l3.500 3.500" {...stroke} />);
 export const Next = () => icon(14, <path d="M5.500 3.500 9 7l-3.500 3.500" {...stroke} />);
 export const Plus = () => icon(14, <path d="M7 2.500v9M2.500 7h9" {...stroke} />);
+export const Search = () => icon(14, <><circle cx="6.2" cy="6.2" r="3.9" stroke="currentColor" strokeWidth="1.4" /><path d="m9.2 9.2 3 3" {...stroke} strokeWidth={1.4} /></>);

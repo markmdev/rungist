@@ -1,9 +1,11 @@
-import { canonicalJson, detectImageMeta, makeTraceId, MAX_ASSET_BYTES, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, renderMarkdown, sha256, traceFacts, validateBundle } from '@rungist/core';
+import { canonicalJson, detectImageMeta, makeTraceId, MAX_ASSET_BYTES, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, measuredUsage, renderMarkdown, scanTraceForLeaks, sha256, traceFacts, validateBundle } from '@rungist/core';
 import type { Asset, RunGistBundle } from '@rungist/core';
-import { attachStatement, BOARD_SLUG, boardApi, boardMeta, factColumns, publishTarget, TRACE_COLUMNS } from './boards.js';
+import { attachStatement, BOARD_SLUG, boardApi, boardCard, boardMeta, factColumns, publishTarget, TRACE_COLUMNS } from './boards.js';
 import { admin, allowed, checkLength, decodeJson, equalHashes, fail, json, readBytes, RequestError, SAFE_HEADERS } from './http.js';
 import { INSTALL_SCRIPT } from './install.js';
 import type { Env, ObjectMetadata } from './platform.js';
+import { renderBoardOgSvg, renderTraceBadgeSvg, renderTraceOgSvg, traceCardFromRow } from './share-card.js';
+import type { TraceCardRow } from './share-card.js';
 export type { Env } from './platform.js';
 
 const HASH = '[a-f0-9]{64}';
@@ -12,6 +14,8 @@ const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 const readHeaders = (type: string) => ({ ...SAFE_HEADERS, 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'X-Robots-Tag': 'noindex' });
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const createOnly = () => new Headers({ 'If-None-Match': '*' });
+// WHY: an SVG opened directly is a document, so it gets its own locked-down policy; the short cache lets a deleted run's card expire.
+const svg = (method: string, body: string): Response => new Response(method === 'HEAD' ? null : body, { headers: { ...readHeaders('image/svg+xml; charset=utf-8'), 'Cache-Control': 'public, max-age=300', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
 const purging = (key: string) => `purging/${key}`;
 
 interface TraceRow { id: string; title: string; summary: string; primary_asset: string | null; listed: number }
@@ -50,11 +54,6 @@ async function uploadAsset(request: Request, env: Env, hash: string): Promise<Re
   if (!written) return fail(409, 'ASSET_CONFLICT');
   return json(asset, 201);
 }
-function sumUsage(bundle: RunGistBundle, key: 'freshInputTokens' | 'cacheReadTokens' | 'outputTokens'): number {
-  const n = bundle.sessions.reduce((sum, s) => sum + s.usage[key], 0);
-  if (!Number.isSafeInteger(n)) throw new RequestError(422, 'INVALID_USAGE');
-  return n;
-}
 async function publish(request: Request, url: URL, env: Env): Promise<Response> {
   checkLength(request, MAX_BUNDLE_BYTES);
   const limited = await allowed(request, env, 'trace');
@@ -62,8 +61,10 @@ async function publish(request: Request, url: URL, env: Env): Promise<Response> 
   const board = await publishTarget(request, env);
   const checked = await validateBundle(decodeJson(await readBytes(request, MAX_BUNDLE_BYTES)));
   if (!checked.ok) return fail(checked.error === 'BUNDLE_TOO_LARGE' ? 413 : 422, checked.error);
-  const b = checked.bundle;
-  const totals = [sumUsage(b, 'freshInputTokens'), sumUsage(b, 'cacheReadTokens'), sumUsage(b, 'outputTokens')];
+  const b = checked.bundle, leaks = scanTraceForLeaks(b);
+  if (leaks.length) return json({ error: 'UNSCRUBBED_CONTENT', findings: leaks.slice(0, 20).map(({ category, severity, location }) => ({ category, severity, location })), total: leaks.length }, 422);
+  const usage = measuredUsage(b.sessions), totals = [usage.freshInputTokens, usage.cacheReadTokens, usage.outputTokens];
+  if (!totals.every(Number.isSafeInteger)) return fail(422, 'INVALID_USAGE');
   for (const asset of b.assets) {
     const stored = await env.BUCKET.head(`assets/${asset.sha256}`);
     if (!stored) return fail(422, 'ASSET_MISSING');
@@ -177,6 +178,18 @@ async function route(request: Request, env: Env): Promise<Response> {
     const obj = await env.BUCKET.get(`assets/${asset[1]}`), media = obj?.httpMetadata?.contentType;
     if (!obj || !media || !imageTypes.has(media)) return fail(404, 'NOT_FOUND');
     return new Response(method === 'HEAD' ? null : obj.body, { headers: { 'Content-Type': media, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; sandbox" } });
+  }
+  const art = get && path.match(new RegExp(`^/t/(${ID})/(card|badge)\\.svg$`));
+  if (art) {
+    const row = await env.DB.prepare('SELECT title, root_hash, step_count, checkpoint_count, commit_count, fresh_input_tokens, cache_read_tokens, sessions_json FROM traces WHERE id = ? AND deleted_at IS NULL').bind(art[1]).first<TraceCardRow>();
+    if (!row) return fail(404, 'NOT_FOUND');
+    const card = traceCardFromRow(row);
+    return svg(method, art[2] === 'card' ? renderTraceOgSvg(card, { host: url.host }) : renderTraceBadgeSvg(card));
+  }
+  const boardArt = get && path.match(new RegExp(`^/b/(${BOARD_SLUG})/card\\.svg$`));
+  if (boardArt) {
+    const card = await boardCard(env, boardArt[1]);
+    return card ? svg(method, renderBoardOgSvg(card, { host: url.host })) : fail(404, 'NOT_FOUND');
   }
   const trace = path.match(new RegExp(`^/t/(${ID})(?:\\.(json|md)|/)?$`));
   if (trace && get) {

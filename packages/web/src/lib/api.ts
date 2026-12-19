@@ -87,7 +87,7 @@ export interface BoardSummary {
 }
 export interface BoardRun {
   id: string; root_hash: string; title: string; summary: string; step_count: number; commit_count: number; fresh_input_tokens: number; cache_read_tokens: number; output_tokens: number;
-  secrets_scrubbed: number | null; values_scrubbed: number | null; outputs_withheld: number | null; nexus_fresh_input_tokens: number | null; nexus_cache_read_tokens: number | null; received_at: string; added_at: string;
+  secrets_scrubbed: number | null; values_scrubbed: number | null; outputs_withheld: number | null; nexus_fresh_input_tokens: number | null; nexus_cache_read_tokens: number | null; received_at: string; added_at: string; sessions_json?: string | null; repo_url?: string | null;
 }
 export interface BoardDetail { board: BoardSummary; runs: BoardRun[] }
 const isBoard = (b: unknown): b is BoardSummary => !!b && typeof (b as BoardSummary).slug === 'string' && BOARD_SLUG.test((b as BoardSummary).slug) && typeof (b as BoardSummary).name === 'string' && typeof (b as BoardSummary).run_count === 'number';
@@ -127,6 +127,7 @@ export async function deleteBoard(board: BoardTarget): Promise<boolean> {
 }
 export const publishErrors: Record<string, string> = {
   SECRET_DETECTED: 'The server found something shaped like a key. Add it under “Also remove” and try again.',
+  UNSCRUBBED_CONTENT: 'The server found a value that still looks private. Add it under “Also remove” and try again. Nothing was published.',
   TRACE_EXISTS: 'This exact run is already published. Change the title or summary to publish a separate copy.',
   RATE_LIMITED: 'Too many publishes from this network in the last minute. Wait a moment and try again.',
   TOO_LARGE: 'The scrubbed run is over the 1.5 MB limit.',

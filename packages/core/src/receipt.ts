@@ -1,4 +1,4 @@
-import { cacheReadShare, redactionRuleLabel, traceFacts } from './facts.js';
+import { agentName, cacheReadShare, redactionRuleLabel, traceFacts } from './facts.js';
 import type { TraceFacts } from './facts.js';
 import { cell } from './markdown.js';
 import { canonicalJson, makeTraceId, parseTraceUrl, sha256, verifyBundleProvenance } from './provenance.js';
@@ -29,11 +29,10 @@ export async function buildPrReceipt(bundle: RunGistBundle, options: ReceiptOpti
       files.set(file.path, { path: file.path, status: !seen ? file.status : file.status === 'deleted' ? 'deleted' : seen.status === 'deleted' ? 'modified' : seen.status, additions: (seen?.additions ?? 0) + file.additions, deletions: (seen?.deletions ?? 0) + file.deletions });
     }
   }
-  const agent = { codex: 'Codex', 'claude-code': 'Claude Code' } as const;
   return {
     title: bundle.title, summary: bundle.summary, ...(link && linkMatches ? { url: `${link.origin}/t/${link.id}` } : {}),
     seal: { ok: await verifyBundleProvenance(bundle) && linkMatches !== false, rootHash, links: bundle.steps.length, ...(linkMatches === undefined ? {} : { linkMatches }) },
-    facts: traceFacts(bundle), agents: [...new Set(bundle.sessions.map(s => `${agent[s.agent]} on ${s.requestedModel}`))],
+    facts: traceFacts(bundle), agents: [...new Set(bundle.sessions.map(s => `${agentName(s.agent)} on ${s.requestedModel}`))],
     commits: [...commits.values()], files: [...files.values()].sort((a, b) => b.additions + b.deletions - a.additions - a.deletions || (a.path < b.path ? -1 : 1)),
     replaced: bundle.redaction.replaced, dropped: bundle.redaction.dropped,
     ...(options.github ? { github: options.github } : {}), ...(options.pullRequest ? { pullRequest: options.pullRequest } : {}),
@@ -62,6 +61,8 @@ export function pullRequestLine(match: PullRequestMatch): string {
   if (!total) return `${name} lists no commits`;
   return `${num(match.matched)} of ${num(total)}${match.truncated ? '+' : ''} commits in ${name} are recorded in this run${match.traceOnly ? ` · ${count(match.traceOnly, 'run commit')} not in the pull request` : ''}`;
 }
+const tokenLine = (u: TraceFacts['usage'], unreported: TraceFacts['unreported']): string => ([['cacheReadTokens', 'cache read'], ['freshInputTokens', 'fresh input'], ['outputTokens', 'output']] as const)
+  .map(([key, label]) => `${unreported.includes(key) ? 'not recorded' : num(u[key])} ${label}`).join(' · ');
 export interface ReceiptRow { check: string; result: string; code?: string; autolinks?: true }
 export function receiptRows(r: PrReceipt): ReceiptRow[] {
   const { facts } = r, rows: ReceiptRow[] = [{ check: 'Hash chain', result: sealLine(r.seal), code: `sha256:${r.seal.rootHash}` }];
@@ -70,8 +71,8 @@ export function receiptRows(r: PrReceipt): ReceiptRow[] {
   rows.push({ check: 'Scrubbed before publish', result: scrubLine(facts) });
   if (facts.nexus) {
     const u = facts.nexus.usage, share = cacheReadShare(u);
-    rows.push({ check: 'Fireworks Nexus', result: `${share ? `${share} of input tokens were cache reads · ` : ''}${num(u.cacheReadTokens)} cache read · ${num(u.freshInputTokens)} fresh input · ${num(u.outputTokens)} output · requested ${facts.nexus.models.join(', ')}` });
-  } else rows.push({ check: 'Tokens', result: `${num(facts.usage.cacheReadTokens)} cache read · ${num(facts.usage.freshInputTokens)} fresh input · ${num(facts.usage.outputTokens)} output` });
+    rows.push({ check: 'Fireworks Nexus', result: `${share ? `${share} of input tokens were cache reads · ` : ''}${tokenLine(u, facts.nexus.unreported)} · requested ${facts.nexus.models.join(', ')}` });
+  } else rows.push({ check: 'Tokens', result: tokenLine(facts.usage, facts.unreported) });
   if (facts.files) rows.push({ check: 'Files touched', result: `${count(facts.files, 'file')} · +${num(facts.additions)} −${num(facts.deletions)}` });
   return rows;
 }

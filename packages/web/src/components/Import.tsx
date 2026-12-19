@@ -19,34 +19,35 @@ const parseErrors: Record<string, string> = {
   BUNDLE_TOO_LARGE: 'After scrubbing, this run is still over the 1.5 MB publish limit. Use the CLI in your repo: it trims tool output per call and can split sessions.',
   SECRET_DETECTED: 'Something shaped like a key survived scrubbing. Add it under “Also remove” below.',
   INVALID_SCHEMA: 'This file parsed, but the result is not a valid RunGist bundle.',
+  UNSCRUBBED_CONTENT: 'Something private-looking survived scrubbing, so this run cannot be published yet. Add the value under “Also remove” below.',
 };
 
 export function Drop({ onSession }: { onSession: (local: LocalSession) => void }) {
   const [over, setOver] = useState(false), [error, setError] = useState<React.ReactNode>(), [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const load = async (name: string, bytes: Uint8Array, summary?: string) => {
+  const load = async (name: string, bytes: Uint8Array, summary?: string, modifiedAt?: number) => {
     setBusy(true); setError(undefined);
-    try { onSession({ ...await readSession(name, bytes), ...(summary ? { summary } : {}) }); }
-    catch (cause) { if (!(cause instanceof Error)) throw cause; setError(<>That file is not a Codex or Claude Code session this build can read ({cause.message}).</>); }
+    try { onSession({ ...await readSession(name, bytes, modifiedAt), ...(summary ? { summary } : {}) }); }
+    catch (cause) { if (!(cause instanceof Error)) throw cause; setError(<>That file is not a session this build can read ({cause.message}).</>); }
     finally { setBusy(false); }
   };
   const take = (file: File | undefined) => {
     if (!file) return;
     if (file.size > MAX_BROWSER_SESSION_BYTES) { setError(<>{file.name} is {megabytes(file.size)}. The browser import stops at {megabytes(MAX_BROWSER_SESSION_BYTES)}. Run <code>rungist publish {file.name}</code> in your repo instead: the CLI streams large sessions and attaches git diffs.</>); return; }
-    void file.arrayBuffer().then(buffer => load(file.name, new Uint8Array(buffer)));
+    void file.arrayBuffer().then(buffer => load(file.name, new Uint8Array(buffer), undefined, file.lastModified));
   };
   const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files[0]); };
   const sample = (name: string, text: string) => void load(name, new TextEncoder().encode(text), SAMPLE_SUMMARY);
   return <>
     <div className={`drop ${over ? 'over' : ''}`} onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
       <Upload size={26} />
-      <b>Drop a .jsonl session here</b><span>Codex (including Fireworks Nexus Auto) and Claude Code. Up to {megabytes(MAX_BROWSER_SESSION_BYTES)}.</span>
+      <b>Drop a session file here</b><span>Codex and Fireworks Nexus, Claude Code, Gemini CLI, Aider, or OpenAI-style JSONL. Up to {megabytes(MAX_BROWSER_SESSION_BYTES)}.</span>
       <div className="row">
         <button className="btn solid" disabled={busy} onClick={() => input.current?.click()}>Choose file</button>
         <button className="btn" disabled={busy} onClick={() => sample('sample-dirty-codex-nexus.jsonl', sampleCodex(Date.now() - 240_000))}>Load sample dirty Codex/Nexus log</button>
       </div>
       <button className="textlink" disabled={busy} onClick={() => sample('sample-claude-retry-fix.jsonl', sampleClaude())}>or try a Claude Code sample</button>
-      <input ref={input} type="file" accept=".jsonl,.json,.txt" hidden onChange={e => { take(e.target.files?.[0]); e.target.value = ''; }} />
+      <input ref={input} type="file" accept=".jsonl,.json,.md,.txt" hidden onChange={e => { take(e.target.files?.[0]); e.target.value = ''; }} />
     </div>
     {error && <p className="alert" role="alert">{error}</p>}
     <div className="netline"><i />Parsed and scrubbed in this tab. 0 network requests until you press Publish.</div>
@@ -92,13 +93,13 @@ function Review({ local, board, onReset, onPreview, onPublished }: ReviewProps) 
         {rows.length > 0 && <ul>{rows.map((row, k) => <li key={k}><em>{row.where}</em><Side side={row.before} kind="del" /><Side side={row.after} kind="ins" /></li>)}</ul>}
         <details><summary>Every rule and count</summary><Counts report={bundle.redaction} /></details>
       </section>
-    ) : result && !result.ok ? <p className="alert" role="alert">{parseErrors[result.error] ?? `This session cannot be published as it is (${result.error}).`}</p> : <div className="scrub"><h4>Scrubbing…</h4></div>}
+    ) : result && !result.ok ? <p className="alert" role="alert">{parseErrors[result.error] ?? `This session cannot be published as it is (${result.error}).`}{result.detail && <small>{result.detail}</small>}</p> : <div className="scrub"><h4>Scrubbing…</h4></div>}
     <details className="edits">
       <summary>Edit the prompt or remove more values{edited && <em>prompt edited</em>}</summary>
       <label className="field"><span>Prompt preview{edited && <em>will be marked as edited</em>}</span><textarea value={shownPrompt} rows={3} onChange={e => drafting.edit({ prompt: e.target.value })} /></label>
       <label className="field"><span>Also remove (one value per line: names, hostnames, anything private)</span><textarea value={literals} rows={2} placeholder="acme-internal" onChange={e => drafting.edit({ literals: e.target.value })} /></label>
     </details>
-    <p className="fine">{local.workspace ? 'Output from any command that named a path outside the session’s working folder is withheld. Your account name from that folder’s path and every email address are removed too.' : 'This log records no working folder, so outputs cannot be checked against a workspace. Only key shapes, home paths, email addresses and your own values are removed.'} A browser import has no repository, so it carries no git diffs or commits.</p>
+    <p className="fine">{local.workspace ? 'Output from any command that named a path outside the session’s working folder is withheld. Your account name from that folder’s path and every email address are removed too.' : 'This log records no working folder, so every absolute path counts as outside the workspace: a command that names one is withheld. Key shapes, email addresses and your own values are removed too.'} A browser import has no repository, so it carries no git diffs or commits.</p>
     <label className="field"><span>Publish to</span>
       <select value={target} onChange={e => setTarget(e.target.value)}>
         <option value="">Unlisted link only</option>
@@ -131,7 +132,7 @@ export function ImportModal({ session, board, onSession, onClose, onPreview, onP
         <div className="modal-h"><h3 id="import-title">{session ? 'Review before publishing' : 'Import a session'}</h3><button className="x" aria-label="Close" onClick={onClose}><Cross /></button></div>
         <div className="modal-b">
           {session ? <Review key={session.name + session.parsed.session.rawSha256} local={session} board={board} onReset={() => onSession(undefined)} onPreview={onPreview} onPublished={onPublished} />
-            : <><p>Drop a Codex <span className="mono">rollout-*.jsonl</span> or a Claude Code session file. You see exactly what would be published before anything leaves this tab.</p><Drop onSession={onSession} /><AgentCard startOpen={false} onCopy={onCopy} /></>}
+            : <><p>Drop a Codex <span className="mono">rollout-*.jsonl</span>, a Claude Code or Gemini CLI session, an Aider <span className="mono">.md</span> history or an OpenAI-style <span className="mono">.jsonl</span> log. You see exactly what would be published before anything leaves this tab.</p><Drop onSession={onSession} /><AgentCard startOpen={false} onCopy={onCopy} /></>}
         </div>
       </div>
     </div>

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { RunGistBundle } from '@rungist/core';
 import { dur, num, plural, sLabel } from '../lib/format.js';
 import { assetUrl } from '../lib/model.js';
-import { callRows, chapters, factLine, recipeFacts, reportBlocks, when } from '../lib/recipe.js';
+import { callRows, chapters, factLine, promptChapters, recipeFacts, reportBlocks, when } from '../lib/recipe.js';
 import type { Chapter } from '../lib/recipe.js';
 import { Inline, Prose } from './Code.js';
 import { CopyButton } from './CopyButton.js';
@@ -11,8 +11,8 @@ import { Caret, Split } from './icons.js';
 const capturedBy = { agent: 'captured by the agent', 'rungist-checkpoint': 'captured with rungist checkpoint', backfill: 'rendered later from the commit' } as const;
 const LONG_PROMPT = 520;
 
-interface ChapterProps { bundle: RunGistBundle; chapter: Chapter; onSelectStep: (step: number) => void; onOpenCompare: (step: number) => void }
-function ChapterCard({ bundle, chapter, onSelectStep, onOpenCompare }: ChapterProps) {
+interface ChapterProps { bundle: RunGistBundle; chapter: Chapter; promptOnly: boolean; onSelectStep: (step: number) => void; onOpenCompare: (step: number) => void }
+function ChapterCard({ bundle, chapter, promptOnly, onSelectStep, onOpenCompare }: ChapterProps) {
   const [fullPrompt, setFullPrompt] = useState(false), [fullReport, setFullReport] = useState(false), [calls, setCalls] = useState(false);
   const { prompt, checkpoint, commit } = chapter, at = when(chapter.startedAt), id = `rcp-${chapter.number}`;
   const took = Math.max(0, Date.parse(chapter.endedAt) - Date.parse(chapter.startedAt));
@@ -20,7 +20,7 @@ function ChapterCard({ bundle, chapter, onSelectStep, onOpenCompare }: ChapterPr
   const asset = checkpoint && bundle.assets.find(a => a.sha256 === checkpoint.asset);
   const long = !!prompt && prompt.text.length > LONG_PROMPT;
   return (
-    <article className="rcp-ch" aria-labelledby={`${id}-title`}>
+    <article className={`rcp-ch ${promptOnly ? 'brief' : ''}`} aria-labelledby={`${id}-title`}>
       <div className="rcp-when">
         <b>{String(chapter.number).padStart(2, '0')}</b>
         <span>{at.date}</span>
@@ -40,7 +40,9 @@ function ChapterCard({ bundle, chapter, onSelectStep, onOpenCompare }: ChapterPr
           <p className="rcp-note">{chapter.promptState === 'continues' ? 'Same prompt. The agent keeps going to the next milestone.' : 'A new session starts here. The publisher did not publish its prompt.'}</p>
         ) : null}
 
-        {checkpoint && (
+        {promptOnly && <p className="rcp-then"><span>Then the agent built</span><button type="button" id={`${id}-title`} onClick={() => onSelectStep(commit?.step ?? chapter.steps.at(-1)!)} title="Open this step in the timeline"><Inline text={chapter.headline} /></button></p>}
+
+        {!promptOnly && checkpoint && (
           <figure className="rcp-shot">
             <button type="button" className="rcp-frame" onClick={() => onSelectStep(checkpoint.step)} aria-label={`Open ${sLabel(checkpoint.step)} in the timeline`}>
               <img src={assetUrl(checkpoint.asset)} alt={checkpoint.caption ?? `The product at ${sLabel(checkpoint.step)}`} loading="lazy" decoding="async" {...(asset ? { width: asset.width, height: asset.height } : {})} />
@@ -52,7 +54,7 @@ function ChapterCard({ bundle, chapter, onSelectStep, onOpenCompare }: ChapterPr
           </figure>
         )}
 
-        <section className="rcp-out" aria-label="What the agent built">
+        {!promptOnly && <section className="rcp-out" aria-label="What the agent built">
           <h3 className="rcp-label">What the agent built</h3>
           <h2 id={`${id}-title`}><Inline text={chapter.headline} /></h2>
           <p className="rcp-line"><span className="rcp-dots">
@@ -86,7 +88,7 @@ function ChapterCard({ bundle, chapter, onSelectStep, onOpenCompare }: ChapterPr
               </div>
             )}
           </>}
-        </section>
+        </section>}
       </div>
     </article>
   );
@@ -95,7 +97,8 @@ function ChapterCard({ bundle, chapter, onSelectStep, onOpenCompare }: ChapterPr
 interface Props { bundle: RunGistBundle; onSelectStep: (step: number) => void; onOpenCompare: (step: number) => void; onOpenShare?: () => void }
 export function RecipeView({ bundle, onSelectStep, onOpenCompare, onOpenShare }: Props) {
   const list = useMemo(() => chapters(bundle), [bundle]), facts = useMemo(() => recipeFacts(bundle), [bundle]);
-  const line = factLine(facts);
+  const prompts = useMemo(() => promptChapters(list), [list]), [promptOnly, setPromptOnly] = useState(false);
+  const line = factLine(facts), brief = promptOnly && prompts.length > 0, shown = brief ? prompts : list;
   return (
     <main className="rcp" aria-labelledby="rcp-title">
       <div className="rcp-in">
@@ -109,7 +112,13 @@ export function RecipeView({ bundle, onSelectStep, onOpenCompare, onOpenShare }:
             {facts.repo && <a className="btn" href={facts.repo.url} target="_blank" rel="noopener noreferrer">{facts.repo.label}<span aria-hidden="true">↗</span></a>}
           </div>
         </header>
-        <ol className="rcp-list">{list.map(chapter => <li key={chapter.number}><ChapterCard bundle={bundle} chapter={chapter} onSelectStep={onSelectStep} onOpenCompare={onOpenCompare} /></li>)}</ol>
+        {prompts.length > 0 && (
+          <div className="rcp-filter" role="group" aria-label="What to read">
+            <button type="button" aria-pressed={!brief} onClick={() => setPromptOnly(false)}>All chapters<i>{num(list.length)}</i></button>
+            <button type="button" aria-pressed={brief} onClick={() => setPromptOnly(true)}>Prompts only<i>{num(prompts.length)}</i></button>
+          </div>
+        )}
+        <ol className="rcp-list">{shown.map(chapter => <li key={chapter.number}><ChapterCard bundle={bundle} chapter={chapter} promptOnly={brief} onSelectStep={onSelectStep} onOpenCompare={onOpenCompare} /></li>)}</ol>
         <footer className="rcp-end">
           <p>That is the whole build: {plural(facts.steps, 'step')}{facts.commits ? `, ${plural(facts.commits, 'commit')}` : ''}, by {facts.agents.join(' and ')}. Every step is sealed in a SHA-256 chain you can recompute in your browser.</p>
           <div className="rcp-acts">

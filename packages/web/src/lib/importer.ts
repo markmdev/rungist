@@ -1,10 +1,10 @@
-import { computeStepHashes, isOutsideWorkspace, isSafeRepoUrl, newReport, parseSessionText, redactBundle, sessionCwds, sha256, validateBundle } from '@rungist/core';
+import { computeStepHashes, describeLeaks, isOutsideWorkspace, isSafeRepoUrl, newReport, parseSessionText, redactBundle, scanTraceForLeaks, sessionCwds, sha256, validateBundle } from '@rungist/core';
 import type { ParsedSession, RunGistBundle, RunStep, ToolCall } from '@rungist/core';
 import { clipWords } from './format.js';
 
 export interface LocalSession { name: string; bytes: number; parsed: ParsedSession; workspace: string | undefined; identity: string[]; summary?: string }
 export interface Edits { title: string; summary: string; literals: string[]; prompt?: string }
-export type Draft = { ok: true; bundle: RunGistBundle; promptStep: number } | { ok: false; error: string };
+export type Draft = { ok: true; bundle: RunGistBundle; promptStep: number } | { ok: false; error: string; detail?: string };
 
 const homeFolder = /^(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]Users[\\/])([^\\/]+)/i;
 const sharedFolders = new Set(['shared', 'public']);
@@ -17,9 +17,9 @@ function identityValues(parsed: ParsedSession, cwds: readonly string[]): string[
   }
   return [...found];
 }
-export async function readSession(name: string, bytes: Uint8Array): Promise<LocalSession> {
+export async function readSession(name: string, bytes: Uint8Array, modifiedAt?: number): Promise<LocalSession> {
   const raw = new TextDecoder().decode(bytes);
-  const parsed = await parseSessionText(raw);
+  const parsed = await parseSessionText(raw, { filename: name, ...(modifiedAt ? { timestamp: new Date(modifiedAt).toISOString() } : {}) });
   parsed.session.rawSha256 = await sha256(bytes);
   const cwds = [...sessionCwds(raw)];
   const workspace = cwds.find(cwd => /^(?:[A-Za-z]:[\\/]|\/)/.test(cwd));
@@ -27,7 +27,7 @@ export async function readSession(name: string, bytes: Uint8Array): Promise<Loca
 }
 export function defaultTitle(local: LocalSession): string {
   const prompt = local.parsed.steps.find(s => s.prompt !== undefined)?.prompt?.split('\n').find(line => line.trim())?.trim();
-  const title = (prompt ?? local.name.replace(/\.jsonl?$/i, '')).replace(/\s+/g, ' ');
+  const title = (prompt ?? local.name.replace(/\.(?:jsonl?|md|txt)$/i, '')).replace(/\s+/g, ' ');
   return clipWords(title, 72);
 }
 export async function draft(local: LocalSession, edits: Edits): Promise<Draft> {
@@ -53,8 +53,11 @@ export async function draft(local: LocalSession, edits: Edits): Promise<Draft> {
     redaction: { ...newReport(), dropped: parsed.dropped.map(d => ({ ...d })), reviewedByPublisher: true },
     provenance: { algorithm: 'sha256-chain-v1', stepHashes: [] },
   };
-  const clean = redactBundle(bundle, { ...(workspace ? { repoRoot: workspace } : {}), literalValues: [...identity, ...edits.literals] }, cwds, outside);
+  const privacy = { ...(workspace ? { repoRoot: workspace } : {}), literalValues: [...identity, ...edits.literals] };
+  const clean = redactBundle(bundle, privacy, cwds, outside);
   for (const session of clean.sessions) if (session.repo && (!isSafeRepoUrl(session.repo.url) || session.repo.url.includes('[REDACTED]'))) delete session.repo;
+  const leaks = scanTraceForLeaks(clean, privacy);
+  if (leaks.length) return { ok: false, error: 'UNSCRUBBED_CONTENT', detail: describeLeaks(leaks) };
   clean.provenance.stepHashes = await computeStepHashes(clean.steps);
   const checked = await validateBundle(clean);
   return checked.ok ? { ok: true, bundle: checked.bundle, promptStep } : { ok: false, error: checked.error };

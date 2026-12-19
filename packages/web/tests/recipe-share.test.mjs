@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { RecipeView } from '../dist/components/RecipeView.js';
 import { ShareKitModal } from '../dist/components/ShareKitModal.js';
 import { draft, readSession } from '../dist/lib/importer.js';
-import { agentLink, badgeMarkdown, callRows, chapters, factLine, postLength, receiptName, recipeFacts, reportBlocks, sharePost, when } from '../dist/lib/recipe.js';
+import { agentLink, badgeMarkdown, callRows, chapters, factLine, postLength, promptChapters, receiptName, recipeFacts, reportBlocks, sharePost, stepLink, when } from '../dist/lib/recipe.js';
 import { sampleCodex } from '../dist/lib/samples.js';
 
 const SHOT_A = 'a'.repeat(64), SHOT_B = 'b'.repeat(64);
@@ -162,8 +162,16 @@ await test('the recipe hides sharing until the trace is published', async () => 
 
 await test('the share kit offers the receipt, the post, the badge and the agent link for the real trace URL', () => {
   const url = 'https://rungist.example/t/orchard-0123456789abcdef';
-  const html = renderToStaticMarkup(createElement(ShareKitModal, { trace: story(), traceUrl: url, onClose() {} }));
+  const kit = props => renderToStaticMarkup(createElement(ShareKitModal, { trace: story(), step: 11, onCopyAgent() {}, onPrCard() {}, onClose() {}, ...props }));
+  const html = kit({ traceUrl: url });
   assert.match(html, /role="dialog"/);
+  assert.equal(stepLink(url, 11), `${url}#s12`);
+  for (const label of ['Copy link to S12', 'Copy for Agent', 'Open PR Card']) assert.match(html, new RegExp(label));
+  assert.match(html, /<code>#s12<\/code>/);
+  const unpublished = kit({ traceUrl: undefined });
+  assert.match(unpublished, /local preview\. Publish it to get its link/);
+  assert.doesNotMatch(unpublished, /card\.svg|badge\.svg|Copy link|Post for X|undefined/);
+  for (const label of ['Copy for Agent', 'Open PR Card']) assert.match(unpublished, new RegExp(label));
   assert.match(html, /aria-modal="true"/);
   assert.match(html, new RegExp(`src="${url}/card.svg"`));
   assert.match(html, new RegExp(`src="${url}/badge.svg"`));
@@ -171,4 +179,22 @@ await test('the share kit offers the receipt, the post, the badge and the agent 
   assert.match(html, /7 steps and 3 commits you can check on GitHub/);
   assert.match(html, new RegExp(`${url}\\.md`));
   assert.doesNotMatch(html, /data:image|style="/);
+});
+
+await test('prompts only keeps every published prompt, in order, with its edit label and the outcome it led to', () => {
+  const list = chapters(story()), prompts = promptChapters(list);
+  assert.ok(prompts.length > 0 && prompts.length < list.length);
+  assert.deepEqual(prompts.map(c => c.prompt.text), list.filter(c => c.prompt).map(c => c.prompt.text));
+  const html = renderToStaticMarkup(createElement(RecipeView, { bundle: story(), onSelectStep() {}, onOpenCompare() {} }));
+  assert.match(html, new RegExp(`aria-pressed="true">All chapters<i>${list.length}</i>`));
+  assert.match(html, new RegExp(`aria-pressed="false">Prompts only<i>${prompts.length}</i>`));
+  const silent = story();
+  silent.steps = silent.steps.map(({ prompt, promptEdited, ...rest }) => rest);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(RecipeView, { bundle: silent, onSelectStep() {}, onOpenCompare() {} })), /Prompts only/);
+});
+
+await test('a long model name in the recipe closing line can wrap on a phone', async () => {
+  const css = await (await import('node:fs/promises')).readFile(new URL('../src/styles/share-recipe.css', import.meta.url), 'utf8');
+  assert.match(css, /^\.rcp-end p\{[^}]*overflow-wrap:anywhere/m);
+  assert.match(css, /^@media \(max-width:760px\)\{\.rcp\{flex:none;overflow:visible\}\}$/m);
 });

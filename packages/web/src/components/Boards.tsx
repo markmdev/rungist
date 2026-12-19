@@ -1,12 +1,12 @@
 import { useState, useSyncExternalStore } from 'react';
 import { boardErrors, boardKeys, createBoard, deleteBoard, detachTrace, loadTrace, manageTokens } from '../lib/api.js';
 import type { BoardDetail, BoardRun, BoardSummary, HeldBoard } from '../lib/api.js';
-import { auditCsv, boardAudit, nexusShare, runNexusShare, sealTally } from '../lib/board.js';
+import { auditCsv, boardAudit, nexusShare, runNexusShare, sealTally, searchRuns } from '../lib/board.js';
 import type { BoardCheck, RunSeal } from '../lib/board.js';
 import { download } from '../lib/download.js';
 import { day, num, plural } from '../lib/format.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
-import { Cross, Plus, Shield } from './icons.js';
+import { Cross, Plus, Search, Shield } from './icons.js';
 
 const facts = (row: Pick<BoardSummary, 'run_count' | 'commit_count' | 'nexus_fresh_input_tokens' | 'nexus_cache_read_tokens'>): string => {
   const cached = nexusShare(row);
@@ -84,8 +84,8 @@ interface BoardProps { detail: BoardDetail; check: BoardCheck; notify: (text: st
 export function BoardPage({ detail, check, notify, onCopy, onOpen, onPublish, onChanged, onDeleted }: BoardProps) {
   const { board, runs } = detail;
   const { seals, running, checkedAt } = useSyncExternalStore(check.subscribe, check.snapshot, check.snapshot);
-  const [held, setHeld] = useState(() => boardKeys.get(board.slug)), [confirming, setConfirming] = useState(false);
-  const tally = sealTally(runs, seals), cached = nexusShare(board);
+  const [held, setHeld] = useState(() => boardKeys.get(board.slug)), [confirming, setConfirming] = useState(false), [query, setQuery] = useState('');
+  const tally = sealTally(runs, seals), cached = nexusShare(board), found = searchRuns(runs, query);
   const exportAs = (kind: 'json' | 'csv') => {
     const audit = boardAudit(detail, seals, location.origin, new Date().toISOString());
     download(`rungist-board-${board.slug}.${kind}`, kind === 'json' ? `${JSON.stringify(audit, null, 2)}\n` : auditCsv(audit), kind === 'json' ? 'application/json' : 'text/csv');
@@ -126,7 +126,9 @@ export function BoardPage({ detail, check, notify, onCopy, onOpen, onPublish, on
         <button className="btn" disabled={!runs.length} onClick={() => exportAs('csv')}>Export CSV</button>
       </div>
       {verdict && <p className={`verdict ${!running && (tally.void || tally.unreachable) ? 'bad' : ''}`} role="status">{verdict}</p>}
-      {runs.length ? <ul className="runs">{runs.map(run => <Run key={run.id} run={run} seal={seals[run.id]} removable={!!held || !!manageTokens.get(run.id)} onOpen={onOpen} onRemove={r => void remove(r)} />)}</ul>
+      {runs.length > 0 && <label className="find"><Search /><span className="sr">Search runs</span><input type="search" value={query} placeholder="Search runs by title, summary, agent or hash" spellCheck={false} autoComplete="off" onChange={e => setQuery(e.target.value)} />{query.trim() && <small role="status">{num(found.length)} of {num(runs.length)}</small>}</label>}
+      {runs.length ? found.length ? <ul className="runs">{found.map(run => <Run key={run.id} run={run} seal={seals[run.id]} removable={!!held || !!manageTokens.get(run.id)} onOpen={onOpen} onRemove={r => void remove(r)} />)}</ul>
+        : <div className="hollow"><b>No runs match “{query.trim()}”</b><p>Search looks at each run’s title, summary, agent, model, repository and hash.</p></div>
         : <div className="hollow"><b>No runs on this board yet</b><p>{held ? 'Publish one from this browser, or from your repo with the command below.' : 'Its owner publishes runs here with the board’s key.'}</p></div>}
       {held && (
         <section className="keybox" aria-label="Publish key">

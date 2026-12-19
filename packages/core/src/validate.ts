@@ -27,8 +27,10 @@ export function isSafeRepoUrl(v: unknown): v is string {
   try { const u = new URL(v); return !!u.hostname && !u.username && !u.password && !u.search && !u.hash && scanTextForSecrets(decodeURIComponent(v)).ok; } catch (error) { if (error instanceof TypeError || error instanceof URIError) return false; throw error; }
 }
 const usage = obj({ calls: natural, freshInputTokens: natural, cacheReadTokens: natural, outputTokens: natural, reasoningTokens: natural });
-const session = obj({ agent: one('codex', 'claude-code'), provider: nonempty, requestedModel: nonempty, startedAt: date, endedAt: date, rawSha256: hash, usage }, {
+const session = obj({ agent: one('codex', 'claude-code', 'aider', 'gemini', 'generic-jsonl'), provider: nonempty, requestedModel: nonempty, startedAt: date, endedAt: date, rawSha256: hash, usage }, {
   backends: range(1, Number.MAX_SAFE_INTEGER), cliVersion: nonempty, repo: obj({ url: isSafeRepoUrl, branch: nonempty, startCommit: gitSha }),
+  unreportedUsage: list(one('calls', 'freshInputTokens', 'cacheReadTokens', 'outputTokens', 'reasoningTokens'), 5), inputTokens: natural,
+  reportedModels: list(nonempty), routedModels: list(nonempty), timeSource: one('file', 'local-clock'),
 });
 const tool = obj({ name: nonempty, category: one('shell', 'file', 'search', 'web', 'image', 'mcp', 'other'), input: bounded(MAX_TOOL_IO_BYTES) }, {
   output: bounded(MAX_TOOL_IO_BYTES), truncated: one(true), withheld: one('outside-workspace', 'publisher'), exitCode: integer, durationMs: natural,

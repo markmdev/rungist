@@ -456,3 +456,73 @@ await test('the boards migration upgrades a database that already holds traces',
   db.run("DELETE FROM traces WHERE id = 'old-0000000000000000'");
   assert.deepEqual(db.exec('SELECT * FROM board_traces'), []);
 });
+
+await test('the server refuses a record that still holds a private-looking value and names only its category and place', async t => {
+  const { call, db } = init(t);
+  const clean = await bundle({ title: 'Gate check' });
+  const leaky = async (patch: (step: RunGistBundle['steps'][number]) => void) => {
+    const b = await bundle({ title: 'Gate check' });
+    patch(b.steps[0]);
+    b.provenance.stepHashes = await computeStepHashes(b.steps);
+    return b;
+  };
+  const cases: [string, RunGistBundle, string][] = [
+    ['email', await leaky(step => { step.messages = ['Ask quiet.person@corp.example about it']; }), '$.steps[0].messages[0]'],
+    ['outside-path', await leaky(step => { step.prompt = 'Copy /srv/private/roadmap.md into the repo'; }), '$.steps[0].prompt'],
+    ['url-credentials', await leaky(step => { step.tools = [{ name: 'exec', category: 'shell', input: 'curl https://admin:hunter2pass@db.internal/health' }]; }), '$.steps[0].tools[0].input'],
+  ];
+  for (const [category, b, location] of cases) {
+    const refused = await post(call, b), text = await refused.text();
+    assert.equal(refused.status, 422, category);
+    const body = JSON.parse(text);
+    assert.equal(body.error, 'UNSCRUBBED_CONTENT');
+    assert.ok(body.findings.some((f: { category: string; location: string }) => f.category === category && f.location === location), `${category} at ${location}`);
+    assert.ok(body.findings.every((f: object) => Object.keys(f).sort().join() === 'category,location,severity'));
+    assert.doesNotMatch(text, /quiet|corp\.example|roadmap|hunter2/);
+  }
+  assert.equal(db.exec('SELECT count(*) FROM traces')[0].values[0][0], 0);
+  assert.equal((await post(call, clean)).status, 201);
+});
+
+await test('a run serves its receipt card and badge, a board serves its card, and the page preview stays the checkpoint PNG', async t => {
+  const { call } = init(t);
+  const meta = { ...detectImageMeta(png)!, sha256: await sha256(png), bytes: png.length };
+  await put(call, meta.sha256, png);
+  const run = await bundle({ title: 'Card <run> & "quotes"', sessions: [{ agent: 'codex', requestedModel: 'nexus/auto', provider: 'fireworks-ai', startedAt: at, endedAt: at, rawSha256: 'b'.repeat(64), usage: { calls: 3, freshInputTokens: 100, cacheReadTokens: 900, outputTokens: 20, reasoningTokens: 0 } }] }, meta);
+  const published = await (await post(call, run)).json();
+  for (const [name, facts] of [['card', ['HOW IT WAS BUILT', '90.0% of input tokens were cache reads on Fireworks Nexus', `sha256:${published.rootHash.slice(0, 16)}`, 'rungist.example.test']], ['badge', ['RunGist verified: 2 steps · 90.0% cached']]] as const) {
+    const res = await call(`/t/${published.id}/${name}.svg`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('Content-Type'), 'image/svg+xml; charset=utf-8');
+    assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.equal(res.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.match(res.headers.get('Content-Security-Policy')!, /default-src 'none'.*sandbox/);
+    const svg = await res.text();
+    assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'));
+    for (const fact of facts) assert.ok(svg.includes(fact), fact);
+    assert.doesNotMatch(svg, /<script|<run>|onload=/);
+    const head = await call(`/t/${published.id}/${name}.svg`, { method: 'HEAD' });
+    assert.deepEqual([head.status, head.headers.get('Content-Type'), await head.text()], [200, 'image/svg+xml; charset=utf-8', '']);
+    assert.equal((await call(`/t/${published.id}/${name}.svg`, { method: 'POST' })).status, 404);
+  }
+  assert.equal((await call(`/t/${published.id}/other.svg`)).status, 404);
+  assert.equal((await call(`/t/missing-run-0123456789abcdef/card.svg`)).status, 404);
+  const page = await (await call(`/t/${published.id}`)).text();
+  assert.ok(page.includes(`property="og:image" content="${origin}/a/${meta.sha256}"`));
+  assert.doesNotMatch(page, /og:image[^>]*\.svg|twitter:image[^>]*\.svg/);
+
+  const board = await (await makeBoard(call, { name: 'Card board' })).json();
+  const empty = await call(`/b/${board.slug}/card.svg`);
+  assert.equal(empty.status, 200);
+  assert.match(await empty.text(), /PROOF BOARD.*EMPTY/s);
+  assert.equal((await call(`/api/boards/${board.slug}/traces`, { method: 'POST', body: JSON.stringify({ id: published.id }), headers: { 'X-Board-Token': board.publishToken, 'CF-Connecting-IP': '198.51.100.251' } })).status, 201);
+  const full = await call(`/b/${board.slug}/card.svg`);
+  assert.deepEqual([full.status, full.headers.get('Content-Type')], [200, 'image/svg+xml; charset=utf-8']);
+  const boardSvg = await full.text();
+  for (const fact of ['Card board', '90.0% of input tokens were cache reads across the board', '1 OF 1 RUNS']) assert.ok(boardSvg.includes(fact), fact);
+  assert.equal((await call(`/b/${board.slug}/card.svg`, { method: 'HEAD' })).status, 200);
+  assert.equal((await call('/b/no-such-board/card.svg')).status, 404);
+  await call(`/api/traces/${published.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${published.manageToken}` } });
+  assert.equal((await call(`/t/${published.id}/card.svg`)).status, 404);
+  assert.match(await (await call(`/b/${board.slug}/card.svg`)).text(), /0 OF 0 RUNS/);
+});

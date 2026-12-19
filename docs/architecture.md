@@ -7,7 +7,7 @@ RunGist has one idea at its centre: a coding-agent session becomes a **bundle**,
 ```mermaid
 flowchart LR
   subgraph machine["Publisher's machine"]
-    logs["Codex / Claude Code<br/>session .jsonl"]
+    logs["Agent session log<br/>.jsonl, .json or .md"]
     cli["rungist CLI"]
     tab["Browser import"]
     logs --> cli
@@ -48,7 +48,7 @@ The raw session log never leaves the publisher's machine. Parsing, scrubbing and
 
 | Package | Runs | Responsibility |
 | --- | --- | --- |
-| `packages/core` | Node, browser, Worker | Bundle schema, Codex and Claude Code parsers, redaction, validation, hash chain, Markdown renderer. |
+| `packages/core` | Node, browser, Worker | Bundle schema, parsers for Codex, Claude Code, Aider, Gemini CLI and chat-completions logs, redaction, the leak scan, validation, hash chain, Markdown renderer. |
 | `packages/cli` | Publisher's terminal | Reads local sessions and Git, attaches diffs, commits and screenshots, publishes, verifies. |
 | `packages/web` | Reader's browser | Recipe view, step-by-step replay, in-tab verification, in-tab import, share kit. |
 | `packages/worker` | Cloudflare edge | Publish API, storage, the HTML shell with its security headers, share cards and badges. |
@@ -96,14 +96,16 @@ Scrubbing happens on the publisher's machine, in the CLI or inside the browser t
 | Rule | What happens |
 | --- | --- |
 | Private keys, bearer tokens, vendor API tokens (`sk-`, `fw_`, `ghp_`, `xox…` and others), AWS keys, Google keys, JWTs, `SECRET=`-style assignments | Replaced with `[REDACTED]` |
-| Email addresses (GitHub's public `noreply` addresses are left alone) | Replaced with `[REDACTED]` |
+| Email addresses | Replaced with `[REDACTED]` |
 | Paths inside the repository | Rewritten relative to the repository root |
 | Home-directory prefixes | Collapsed to `~/` |
 | Paths outside the workspace | Replaced with `[OUTSIDE_WORKSPACE]` |
 | A tool call that names a path outside the workspace | Withheld whole: input replaced with a notice, output dropped |
 | Values the publisher lists | Replaced with `[REDACTED]` |
 
-Every replacement is counted per rule and the counts are sealed into the bundle, so a reader sees what was removed and how much. The Worker runs the same secret scan on what it receives and refuses a bundle that still matches.
+Every replacement is counted per rule and the counts are sealed into the bundle, so a reader sees what was removed and how much. Diffs are scrubbed by the exact-shape rules only (keys, email addresses, publisher values), so the path rules cannot rewrite source code.
+
+One leak scan then reads the finished bundle in three places: the CLI before it seals, the browser import before it offers to publish, and the Worker before it stores. Each refuses a bundle that still holds a credential, an email address, a publisher value or a path outside the workspace, and reports the kind of value and its location, never the value.
 
 **The limits are real.** Pattern-based scrubbing cannot find a credential with no recognizable shape, text inside a screenshot, or a path a shell command assembles at run time. The CLI's `--dry-run --out` exists so the publisher can read the exact bundle before it is public.
 
@@ -154,7 +156,9 @@ Design choices worth knowing:
 | `/t/<id>` | The viewer, with link-preview tags filled from the trace's row. |
 | `/t/<id>.json` | The canonical bundle. Its SHA-256 is the root hash. |
 | `/t/<id>.md` | The run as Markdown, for coding agents. |
+| `/t/<id>#s12`, `/t/<id>?step=12` | The viewer, opened at that step. |
 | `/t/<id>/card.svg`, `/t/<id>/badge.svg` | The share card and the README badge. |
+| `/b/<slug>/card.svg` | The share card for a Proof Board. |
 | `/a/<sha256>` | A published image. |
 | `/b/<slug>` | A Proof Board. |
 | `POST /api/traces`, `PUT /api/assets/<sha256>`, `DELETE /api/traces/<id>` | Publish, upload an image, take down. |

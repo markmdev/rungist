@@ -1,9 +1,9 @@
 import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir, hostname, userInfo } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { canonicalJson, computeStepHashes, MAX_BUNDLE_BYTES, isOutsideWorkspace, isSafeRepoUrl, newReport, newStep, parseSessionText, redactBundle, sessionCwds, sha256, validateBundle } from '@rungist/core';
-import type { ParsedSession, RunGistBundle, RunStep, ToolCall } from '@rungist/core';
+import { canonicalJson, computeStepHashes, describeLeaks, MAX_BUNDLE_BYTES, isOutsideWorkspace, isSafeRepoUrl, newReport, newStep, parseSessionText, redactBundle, scanTraceForLeaks, SessionParseError, sessionCwds, sha256, validateBundle } from '@rungist/core';
+import type { ParsedSession, RedactOptions, RunGistBundle, RunStep, ToolCall } from '@rungist/core';
 import { inside, readCheckpoints } from './assets.js';
 import type { Assets, Checkpoint } from './assets.js';
 import { attachGit, CliError, commitInfo, isErrno, maybeGit } from './git.js';
@@ -27,9 +27,14 @@ async function optionalRead(path: string): Promise<string | undefined> {
 }
 async function parseSession(path: string): Promise<ParsedSession> {
   const info = await stat(path);
-  if (!info.isFile() || info.size > MAX_SESSION_BYTES) throw new CliError('Session must be a regular JSONL file no larger than 64 MiB.');
+  if (!info.isFile() || info.size > MAX_SESSION_BYTES) throw new CliError('Session must be a regular file no larger than 64 MiB.');
   const bytes = await readFile(path), raw = bytes.toString('utf8');
-  const parsed = await parseSessionText(raw);
+  let parsed: ParsedSession;
+  try { parsed = await parseSessionText(raw, { filename: basename(path), timestamp: info.mtime.toISOString() }); }
+  catch (error) {
+    if (!(error instanceof SessionParseError)) throw error;
+    throw new CliError(`${basename(path)} is not a session this build can read: ${error.message}`);
+  }
   parsed.session.rawSha256 = await sha256(bytes);
   return parsed;
 }
@@ -150,12 +155,15 @@ export async function makeBundle(input: PublishInput): Promise<{ bundle: RunGist
   }
   const bundle: RunGistBundle = { schemaVersion: 'rungist.v1', title: input.title ?? 'Coding-agent run', summary: input.summary ?? '', sessions: parsed.map(p => p.session), steps, assets: [...assets.values()].map(a => a.descriptor).sort((a, b) => a.sha256.localeCompare(b.sha256)), redaction, provenance: { algorithm: 'sha256-chain-v1', stepHashes: [] } };
   if (input.playbook) bundle.playbook = { writtenBy: 'publisher', markdown: await readFile(input.playbook, 'utf8') };
-  const clean = redactBundle(bundle, { repoRoot: repo, literalValues: await publisherLiterals(repo, input.literals) }, cwds, outside);
+  const privacy = { repoRoot: repo, literalValues: await publisherLiterals(repo, input.literals) };
+  const clean = redactBundle(bundle, privacy, cwds, outside);
   for (const p of clean.sessions) if (p.repo && (!isSafeRepoUrl(p.repo.url) || p.repo.url.includes('[REDACTED]'))) delete p.repo;
-  await seal(clean);
+  await seal(clean, privacy);
   return { bundle: clean, assets };
 }
-export async function seal(bundle: RunGistBundle): Promise<string> {
+export async function seal(bundle: RunGistBundle, privacy: RedactOptions): Promise<string> {
+  const leaks = scanTraceForLeaks(bundle, privacy);
+  if (leaks.length) throw new CliError(`Bundle rejected before sealing. ${describeLeaks(leaks)}. Nothing was written or uploaded.`);
   bundle.provenance.stepHashes = await computeStepHashes(bundle.steps);
   const validation = await validateBundle(bundle);
   if (!validation.ok) throw new CliError(`Bundle rejected: ${validation.error}.`);

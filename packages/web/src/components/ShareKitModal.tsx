@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { RunGistBundle } from '@rungist/core';
-import { agentLink, badgeMarkdown, receiptName, sharePost } from '../lib/recipe.js';
+import { sLabel } from '../lib/format.js';
+import { agentLink, badgeMarkdown, receiptName, sharePost, stepLink } from '../lib/recipe.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
 import { CopyButton } from './CopyButton.js';
 import { Cross } from './icons.js';
@@ -27,13 +28,12 @@ function save(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-interface Props { trace: RunGistBundle; traceUrl: string; onClose: () => void }
-export function ShareKitModal({ trace, traceUrl, onClose }: Props) {
-  const url = traceUrl.replace(/\/$/, ''), card = `${url}/card.svg`, badge = `${url}/badge.svg`;
+interface Props { trace: RunGistBundle; traceUrl: string | undefined; step: number; onCopyAgent: () => void; onPrCard: () => void; onClose: () => void }
+export function ShareKitModal({ trace, traceUrl, step, onCopyAgent, onPrCard, onClose }: Props) {
+  const url = traceUrl?.replace(/\/$/, ''), card = `${url}/card.svg`, badge = `${url}/badge.svg`;
   const [cardState, setCardState] = useState<'loading' | 'ready' | 'missing'>('loading'), [badgeShown, setBadgeShown] = useState(true);
   const [png, setPng] = useState<'idle' | 'working' | 'saved' | 'failed'>('idle');
   const dialog = useRef<HTMLDivElement>(null), first = useRef<HTMLButtonElement>(null), last = useRef<HTMLButtonElement>(null);
-  const post = sharePost(trace, url);
 
   const opened = useCallback((box: HTMLDivElement) => {
     const before = document.activeElement;
@@ -63,31 +63,41 @@ export function ShareKitModal({ trace, traceUrl, onClose }: Props) {
           <button type="button" className="x" aria-label="Close" ref={first} onClick={onClose}><Cross /></button>
         </header>
         <div className="shk-b">
-          <figure className={`shk-card ${cardState}`}>
-            {cardState === 'missing'
-              ? <p>The receipt card is drawn by the server from the published record. It could not be loaded just now.</p>
-              : <img src={card} width={1200} height={630} alt={`Build receipt for ${trace.title}`} onLoad={() => setCardState('ready')} onError={() => setCardState('missing')} />}
-          </figure>
-          <div className="shk-main">
-            <button type="button" className="btn solid" disabled={cardState !== 'ready' || png === 'working'} onClick={() => void download()}>
-              {png === 'working' ? 'Drawing the PNG…' : png === 'saved' ? 'Saved. Download again' : 'Download PNG receipt'}
-            </button>
-            <CopyButton text={url} label="Copy link" done="Link copied" />
-          </div>
-          <p className="shk-fine" role="status">{png === 'failed' ? 'The PNG could not be drawn in this browser. The card above is still a plain SVG you can save.' : 'Drawn in your browser at 2400 × 1260, ready to attach to a post.'}</p>
+          {url ? <>
+            <figure className={`shk-card ${cardState}`}>
+              {cardState === 'missing'
+                ? <p>The receipt card is drawn by the server from the published record. It could not be loaded just now.</p>
+                : <img src={card} width={1200} height={630} alt={`Build receipt for ${trace.title}`} onLoad={() => setCardState('ready')} onError={() => setCardState('missing')} />}
+            </figure>
+            <div className="shk-main">
+              <button type="button" className="btn solid" disabled={cardState !== 'ready' || png === 'working'} onClick={() => void download()}>
+                {png === 'working' ? 'Drawing the PNG…' : png === 'saved' ? 'Saved. Download again' : 'Download PNG receipt'}
+              </button>
+              <CopyButton text={url} label="Copy link" done="Link copied" />
+              <CopyButton text={stepLink(url, step)} label={`Copy link to ${sLabel(step)}`} done={`Link to ${sLabel(step)} copied`} />
+            </div>
+            <p className="shk-fine" role="status">{png === 'failed' ? 'The PNG could not be drawn in this browser. The card above is still a plain SVG you can save.' : <>Drawn in your browser at 2400 × 1260, ready to attach to a post. The step link ends in <code>#s{step + 1}</code> and opens the run at that exact turn.</>}</p>
 
-          <section className="shk-item" aria-labelledby="shk-post">
-            <div className="shk-item-h"><h3 id="shk-post">Post for X</h3><CopyButton text={post} label="Copy post" done="Post copied" className="btn sm" /></div>
-            <p className="shk-post">{post}</p>
-          </section>
-          <section className="shk-item" aria-labelledby="shk-badge">
-            <div className="shk-item-h"><h3 id="shk-badge">README badge</h3><CopyButton text={badgeMarkdown(url)} label="Copy badge" done="Badge copied" className="btn sm" /></div>
-            {badgeShown && <img className="shk-badge" src={badge} height={20} alt="RunGist verified badge" onError={() => setBadgeShown(false)} />}
-            <code className="shk-code">{badgeMarkdown(url)}</code>
-          </section>
+            <section className="shk-item" aria-labelledby="shk-post">
+              <div className="shk-item-h"><h3 id="shk-post">Post for X</h3><CopyButton text={sharePost(trace, url)} label="Copy post" done="Post copied" className="btn sm" /></div>
+              <p className="shk-post">{sharePost(trace, url)}</p>
+            </section>
+            <section className="shk-item" aria-labelledby="shk-badge">
+              <div className="shk-item-h"><h3 id="shk-badge">README badge</h3><CopyButton text={badgeMarkdown(url)} label="Copy badge" done="Badge copied" className="btn sm" /></div>
+              {badgeShown && <img className="shk-badge" src={badge} height={20} alt="RunGist verified badge" onError={() => setBadgeShown(false)} />}
+              <code className="shk-code">{badgeMarkdown(url)}</code>
+            </section>
+          </> : <p className="shk-local">This run is a local preview. Publish it to get its link, receipt card and README badge.</p>}
           <section className="shk-item" aria-labelledby="shk-agent">
-            <div className="shk-item-h"><h3 id="shk-agent">For agents</h3><CopyButton text={agentLink(url)} label="Copy Markdown link" done="Link copied" className="btn sm" ref={last} /></div>
-            <code className="shk-code">{agentLink(url)}</code>
+            <div className="shk-item-h"><h3 id="shk-agent">For agents</h3><span className="shk-pair">
+              {url && <CopyButton text={agentLink(url)} label="Copy Markdown link" done="Link copied" className="btn sm" />}
+              <button type="button" className="btn sm" onClick={onCopyAgent}>Copy for Agent</button>
+            </span></div>
+            {url ? <code className="shk-code">{agentLink(url)}</code> : <p className="shk-hint">Copies this run as a Markdown playbook another agent can follow.</p>}
+          </section>
+          <section className="shk-item" aria-labelledby="shk-pr">
+            <div className="shk-item-h"><h3 id="shk-pr">Pull request receipt</h3><button type="button" className="btn sm" ref={last} onClick={onPrCard}>Open PR Card</button></div>
+            <p className="shk-hint">Check this run against a GitHub pull request and paste the receipt into its description.</p>
           </section>
         </div>
       </div>

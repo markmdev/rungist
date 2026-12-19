@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { RunGistBundle, RunStep } from '@rungist/core';
 import { clipWords, dur, num, plural, sLabel, share, short } from '../lib/format.js';
-import { agentName, assetUrl, commandOf, failed, inputTokens, priorShot, promptOwner, recovered, resultOf, runMs, safeRepoUrl, stepMs, sumUsage } from '../lib/model.js';
+import { agentName, assetUrl, commandOf, failed, inputTokens, priorShot, promptOwner, measuredUsage, recovered, resultOf, runMs, safeRepoUrl, stepMs, unreportedUsage } from '../lib/model.js';
 import type { ReelCall } from '../lib/model.js';
 import type { Player, Snapshot } from '../lib/player.js';
 import { scrollIntoBox } from '../lib/scroll.js';
@@ -61,7 +61,7 @@ function Summary({ bundle, index, compare, onCompare, onInspect }: { bundle: Run
   const step = bundle.steps[index], files = step.changes?.files ?? [], repo = safeRepoUrl(bundle.sessions[step.session]?.repo?.url), sha = step.commit?.sha.slice(0, 7);
   const before = step.checkpoint?.asset ? priorShot(bundle.steps, index) : -1, tests = step.checkpoint?.tests;
   const plus = files.reduce((n, f) => n + f.additions, 0), minus = files.reduce((n, f) => n + f.deletions, 0);
-  const facts: React.ReactNode[] = files.length ? [plural(files.length, 'file'), `+${num(plus)} −${num(minus)}`] : [plural(step.tools.length, 'tool call'), dur(stepMs(step))];
+  const facts: React.ReactNode[] = files.length ? [plural(files.length, 'file'), `+${num(plus)} −${num(minus)}`] : [plural(step.tools.length, 'tool call'), ...(bundle.sessions[step.session]?.timeSource ? [] : [dur(stepMs(step))])];
   if (sha) facts.push(repo ? <a href={`${repo.replace(/\.git$/, '')}/commit/${step.commit!.sha}`} target="_blank" rel="noopener noreferrer">commit {sha}</a> : `commit ${sha}`);
   if (tests) facts.push(<span className={tests.status} title={tests.summary}>tests {tests.status}</span>);
   if (step.checkpoint?.asset && step.checkpoint.capturedBy !== 'agent') facts.push(`screenshot ${capturedBy[step.checkpoint.capturedBy]}`);
@@ -110,19 +110,22 @@ export function Waterfall({ step, index, call }: { step: RunStep; index: number;
 }
 
 export function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; index: number; onStep: (step: number) => void }) {
-  const run = sumUsage(bundle.sessions.map(s => s.usage)), here = bundle.steps[index].usage, fails = recovered(bundle);
+  const run = measuredUsage(bundle.sessions), missing = unreportedUsage(bundle.sessions), here = bundle.steps[index].usage, fails = recovered(bundle), unknown = bundle.sessions[bundle.steps[index].session]?.unreportedUsage ?? [];
+  const total = (key: keyof typeof run, format: (n: number) => string = short): string => missing.includes(key) ? '—' : format(run[key]);
+  // WHY: a log can record its cache reads without the input total, so the count is known while the share is not.
+  const cacheKnown = !bundle.sessions.some(s => s.unreportedUsage?.includes('cacheReadTokens')), timed = !bundle.sessions.some(s => s.timeSource);
   const max = Math.max(1, ...bundle.steps.map(s => inputTokens(s.usage) + s.usage.outputTokens)), h = (n: number) => `${n / max * 100}%`;
   return (
     <div className="tele">
       <NexusCard bundle={bundle} />
       <div className="tiles">
-        <div className="tile"><small>Fresh input</small><b>{short(run.freshInputTokens)}</b><span>{sLabel(index)} · {short(here.freshInputTokens)}</span></div>
-        <div className="tile"><small>Cache read</small><b>{short(run.cacheReadTokens)}</b><span>{share(run.cacheReadTokens, inputTokens(run))} cached</span></div>
-        <div className="tile"><small>Output</small><b>{short(run.outputTokens)}</b><span>{sLabel(index)} · {short(here.outputTokens)}</span></div>
-        <div className="tile"><small>Model calls</small><b>{num(run.calls)}</b><span>{dur(runMs(bundle))} in {plural(bundle.sessions.length, 'session')}</span></div>
+        <div className="tile"><small>Fresh input</small><b>{total('freshInputTokens')}</b><span>{sLabel(index)} · {unknown.includes('freshInputTokens') ? '—' : short(here.freshInputTokens)}</span></div>
+        <div className="tile"><small>Cache read</small><b>{cacheKnown ? short(bundle.sessions.reduce((n, s) => n + s.usage.cacheReadTokens, 0)) : '—'}</b><span>{!missing.includes('cacheReadTokens') ? `${share(run.cacheReadTokens, inputTokens(run))} cached` : cacheKnown ? 'share unknown: input total not recorded' : 'not recorded by this log'}</span></div>
+        <div className="tile"><small>Output</small><b>{total('outputTokens')}</b><span>{sLabel(index)} · {unknown.includes('outputTokens') ? '—' : short(here.outputTokens)}</span></div>
+        <div className="tile"><small>Model calls</small><b>{total('calls', num)}</b><span>{timed ? `${dur(runMs(bundle))} in ` : ''}{plural(bundle.sessions.length, 'session')}</span></div>
       </div>
       <div className={`chart ${bundle.steps.length > 24 ? 'dense' : ''}`}>
-        <div className="chart-h"><span><b>Tokens per step</b> · whole run {short(inputTokens(run) + run.outputTokens)}</span><span><span className="key"><i className="fr" />fresh input</span><span className="key"><i className="ca" />cache read</span><span className="key"><i className="ou" />output</span></span></div>
+        <div className="chart-h"><span><b>Tokens per step</b>{missing.length ? '' : ` · whole run ${short(inputTokens(run) + run.outputTokens)}`}</span><span><span className="key"><i className="fr" />fresh input</span><span className="key"><i className="ca" />cache read</span><span className="key"><i className="ou" />output</span></span></div>
         <div className="cols">{bundle.steps.map((s, k) => <div key={k} className={`col ${k === index ? 'on' : ''}`} title={`${sLabel(k)} · ${short(s.usage.freshInputTokens)} fresh · ${short(s.usage.cacheReadTokens)} cached · ${short(s.usage.outputTokens)} out`}><i className="ou" style={{ height: h(s.usage.outputTokens) }} /><i className="fr" style={{ height: h(s.usage.freshInputTokens) }} /><i className="ca" style={{ height: h(s.usage.cacheReadTokens) }} /></div>)}</div>
         <div className="col-l">{bundle.steps.map((_, k) => <span key={k} className={k === index ? 'on' : ''}>{sLabel(k)}</span>)}</div>
       </div>
@@ -132,12 +135,14 @@ export function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; in
           <div className="srow" key={k}>
             <i>{k + 1}</i>
             <span><b>{agentName(s.agent)}</b> · {s.provider}</span>
-            <span className="mono wide" title="The model the session asked for">{s.requestedModel}{s.backends !== undefined ? ` · ${plural(s.backends, 'backend')}` : ''}</span>
+            <span className="mono wide" title="The model the session asked for">{s.requestedModel}{s.backends !== undefined ? ` · ${plural(s.backends, 'backend')}` : ''}{s.routedModels?.length ? ` · backend ${s.routedModels.join(', ')}` : ''}</span>
             <span className="mono wide">{s.repo ? `from ${s.repo.startCommit.slice(0, 7)}` : 'no repo recorded'}</span>
-            <span className="r">{dur(Math.max(0, Date.parse(s.endedAt) - Date.parse(s.startedAt)))}</span>
+            <span className="r" title={s.timeSource ? 'This log has no reliable clock, so elapsed time is not recorded' : undefined}>{s.timeSource ? '—' : dur(Math.max(0, Date.parse(s.endedAt) - Date.parse(s.startedAt)))}</span>
           </div>
         ))}
-        <p className="note">“Requested model” is what the log says was asked for. Which model answered each call is not in the log, so it is not shown.</p>
+        <p className="note">{bundle.sessions.some(s => s.routedModels?.length)
+          ? '“Requested model” is what the log says was asked for. A backend name appears only where the log recorded one.'
+          : '“Requested model” is what the log says was asked for. Which model answered each call is not in the log, so it is not shown.'}</p>
       </div>
       <div className="card">
         <div className="chart-h"><span><b>Commands that failed, then the run carried on</b> · {num(fails.length)} with a non-zero exit</span></div>
@@ -147,11 +152,10 @@ export function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; in
   );
 }
 
-interface Props { bundle: RunGistBundle; calls: ReelCall[]; player: Player; now: Snapshot; compare: boolean; onCompare: (on: boolean) => void; nexus: string | undefined; onInspect: () => void; onTelemetry: () => void; banner?: React.ReactNode }
-export function Stage({ bundle, calls, player, now, compare, onCompare, nexus, onInspect, onTelemetry, banner }: Props) {
+interface Props { bundle: RunGistBundle; calls: ReelCall[]; player: Player; now: Snapshot; compare: boolean; onCompare: (on: boolean) => void; nexus: string | undefined; onInspect: () => void; onTelemetry: () => void }
+export function Stage({ bundle, calls, player, now, compare, onCompare, nexus, onInspect, onTelemetry }: Props) {
   return (
     <main className="stage">
-      {banner}
       <div className="focus">
         <Prompt bundle={bundle} step={now.step} nexus={nexus} onTelemetry={onTelemetry} />
         <Visual bundle={bundle} index={now.step} compare={compare} />

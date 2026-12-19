@@ -1,5 +1,7 @@
-import { cacheReadShare, commitFromOutput, isNexusSession, isSafeRepoUrl, isTest } from '@rungist/core';
-import type { FileChange, RunGistBundle, RunStep, SourceSession, ToolCall, Usage } from '@rungist/core';
+import { agentName, cacheReadShare, measuredUsage, unreportedUsage, commitFromOutput, isSafeRepoUrl, isTest, summarizeNexusTelemetry } from '@rungist/core';
+
+export { agentName, measuredUsage, unreportedUsage };
+import type { FileChange, RunGistBundle, RunStep, ToolCall, Usage } from '@rungist/core';
 import { sLabel } from './format.js';
 
 export const failed = (call: ToolCall): boolean => call.exitCode !== undefined && call.exitCode !== 0;
@@ -28,26 +30,15 @@ export function openingStep(steps: readonly RunStep[]): number {
   const shot = steps.findLastIndex(s => s.checkpoint?.asset);
   return shot >= 0 ? shot : steps.length - 1;
 }
-export function sumUsage(usages: readonly Usage[]): Usage {
-  const total: Usage = { calls: 0, freshInputTokens: 0, cacheReadTokens: 0, outputTokens: 0, reasoningTokens: 0 };
-  for (const u of usages) for (const key of Object.keys(total) as (keyof Usage)[]) total[key] += u[key];
-  return total;
-}
 export const inputTokens = (u: Usage): number => u.freshInputTokens + u.cacheReadTokens;
 export const cachedShare = cacheReadShare;
 
-export interface NexusSession { index: number; session: SourceSession; tools: number }
-export interface NexusFacts { sessions: NexusSession[]; of: number; providers: string[]; models: string[]; tools: number; usage: Usage }
-export function nexusFacts(bundle: RunGistBundle): NexusFacts | undefined {
-  const sessions = bundle.sessions.flatMap((session, index) => isNexusSession(session)
-    ? [{ index, session, tools: bundle.steps.reduce((n, step) => n + (step.session === index ? step.tools.length : 0), 0) }] : []);
-  if (!sessions.length) return;
-  return {
-    sessions, of: bundle.sessions.length,
-    providers: [...new Set(sessions.map(s => s.session.provider))], models: [...new Set(sessions.map(s => s.session.requestedModel))],
-    tools: sessions.reduce((n, s) => n + s.tools, 0), usage: sumUsage(sessions.map(s => s.session.usage)),
-  };
+export type NexusTelemetry = ReturnType<typeof summarizeNexusTelemetry>;
+export function nexusFacts(bundle: RunGistBundle): NexusTelemetry | undefined {
+  const telemetry = summarizeNexusTelemetry(bundle);
+  return telemetry.sessionCount ? telemetry : undefined;
 }
+export const percent = (value: number | null): string | undefined => value === null ? undefined : `${value.toFixed(1)}%`;
 
 export interface ReelCall { step: number; call: ToolCall; height: number; flag?: 'commit' | 'test' }
 export function reel(bundle: RunGistBundle): { calls: ReelCall[]; metric: 'time' | 'output' | 'none' } {
@@ -108,7 +99,6 @@ export const sourceLabel: Record<NonNullable<RunStep['changes']>['source'], stri
 export function recovered(bundle: RunGistBundle): { step: number; call: ToolCall }[] {
   return bundle.steps.flatMap((s, step) => s.tools.filter(failed).map(call => ({ step, call })));
 }
-export const agentName = (agent: 'codex' | 'claude-code'): string => agent === 'codex' ? 'Codex' : 'Claude Code';
 export function repoOwner(bundle: RunGistBundle): string | undefined {
   const url = safeRepoUrl(bundle.sessions.find(s => s.repo)?.repo?.url);
   return url ? new URL(url).pathname.split('/').filter(Boolean)[0] : undefined;

@@ -1,6 +1,6 @@
 import type { RunGistBundle, RunStep, ToolCall } from '@rungist/core';
 import { clipWords, plural } from './format.js';
-import { agentName, cachedShare, commandOf, failed, nexusFacts, priorShot, safeRepoUrl, sumUsage } from './model.js';
+import { agentName, cachedShare, commandOf, failed, measuredUsage, nexusFacts, priorShot, safeRepoUrl } from './model.js';
 
 type Checkpoint = NonNullable<RunStep['checkpoint']>;
 export interface Chapter {
@@ -64,12 +64,12 @@ export function chapters(bundle: RunGistBundle): Chapter[] {
 export interface RecipeFacts { steps: number; prompts: number; commits: number; cached: string | undefined; nexus: boolean; agents: string[]; repo: { url: string; label: string; github: boolean } | undefined }
 export function recipeFacts(bundle: RunGistBundle): RecipeFacts {
   const url = safeRepoUrl(bundle.sessions.find(s => s.repo)?.repo?.url)?.replace(/\.git$/, '').replace(/\/$/, ''), nexus = nexusFacts(bundle);
-  const host = url ? new URL(url) : undefined, usage = sumUsage(bundle.sessions.map(s => s.usage));
+  const host = url ? new URL(url) : undefined, usage = measuredUsage(bundle.sessions);
   return {
     steps: bundle.steps.length, prompts: bundle.steps.filter(s => s.prompt?.trim()).length,
     commits: new Set(bundle.steps.flatMap(s => s.commit ? [s.commit.sha] : [])).size,
     cached: usage.cacheReadTokens > 0 ? cachedShare(usage) : undefined,
-    nexus: !!nexus && nexus.sessions.length === bundle.sessions.length,
+    nexus: !!nexus && nexus.sessionCount === nexus.totalSessions,
     agents: [...new Set(bundle.sessions.map(s => `${agentName(s.agent)} on ${s.requestedModel}`))],
     repo: url && host ? { url, label: `${host.hostname}${host.pathname}`, github: host.hostname === 'github.com' } : undefined,
   };
@@ -136,4 +136,6 @@ export function sharePost(bundle: RunGistBundle, url: string): string {
 }
 export const badgeMarkdown = (url: string): string => `[![RunGist verified](${url}/badge.svg)](${url})`;
 export const agentLink = (url: string): string => `${url}.md`;
+export const stepLink = (url: string, step: number): string => `${url}#s${step + 1}`;
+export const promptChapters = (list: readonly Chapter[]): Chapter[] => list.filter(chapter => chapter.prompt);
 export const receiptName = (title: string): string => `${title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '') || 'run'}-rungist-receipt.png`;

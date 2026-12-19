@@ -14,9 +14,10 @@ const str = { type: 'string' } as const;
 const bool = { type: 'boolean' } as const;
 const usage = `Usage: rungist <checkpoint|publish|backfill|verify|pr-comment|delete>
   checkpoint <caption...> [--image path] [--tests pass|fail] [--test-summary text] [--repo dir]
-  publish [session.jsonl ...] [--repo dir] [--title text] [--summary text] [--playbook file]
+  publish [session ...] [--repo dir] [--title text] [--summary text] [--playbook file]
           [--endpoint url] [--dry-run] [--out file] [--redact-literal value]... [--public-prompt text] [--write-trailer]
           [--board slug] [--board-key key]   (the key also reads from RUNGIST_BOARD_KEY)
+          Sessions: Codex, Claude Code, Gemini CLI and OpenAI-style .jsonl or .json, or an Aider .md history.
   backfill --repo dir --bundle file [--screenshots sha:path,...] [--out file]
   verify <url-or-file> [--github]
   pr-comment <url-or-file> [--url public-trace-url] [--pr github-pull-request-url] [--github] [--out file]
@@ -180,9 +181,10 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
     }
     bundle.steps.sort((a, b) => a.startedAt.localeCompare(b.startedAt)).forEach((s, i) => { s.index = i; });
     attachGit(repo, bundle.steps, new Map(bundle.sessions.flatMap((s, i) => s.repo ? [[i, s.repo.startCommit]] : [])));
-    const clean = redactBundle(bundle, { repoRoot: repo, literalValues: await publisherLiterals(repo, []) });
+    const privacy = { repoRoot: repo, literalValues: await publisherLiterals(repo, []) };
+    const clean = redactBundle(bundle, privacy);
     for (const session of clean.sessions) if (session.repo?.url.includes('[REDACTED]')) delete session.repo;
-    const hash = await seal(clean), path = o.out ?? o.bundle;
+    const hash = await seal(clean, privacy), path = o.out ?? o.bundle;
     await writeBundle(path, clean, hash);
     console.log(`Backfilled ${basename(path)}\nrootHash: ${hash}`);
     return;

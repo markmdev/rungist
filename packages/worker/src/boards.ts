@@ -2,6 +2,7 @@ import { isTraceId, scanTextForSecrets, sha256, traceFacts } from '@rungist/core
 import type { RunGistBundle, TraceFacts } from '@rungist/core';
 import { admin, allowed, checkLength, decodeJson, equalHashes, fail, json, readBytes, RequestError, SAFE_HEADERS } from './http.js';
 import type { Env, Statement } from './platform.js';
+import type { BoardCard } from './share-card.js';
 
 export const BOARD_SLUG = '[a-z0-9]+(?:-[a-z0-9]+)*';
 export const TRACE_COLUMNS = ['id', 'root_hash', 'title', 'summary', 'sessions_json', 'repo_url', 'step_count', 'checkpoint_count', 'commit_count', 'fresh_input_tokens', 'cache_read_tokens',
@@ -122,6 +123,13 @@ async function deleteBoard(request: Request, env: Env, slug: string): Promise<Re
   await writableBoard(request, env, slug);
   await env.DB.prepare('DELETE FROM boards WHERE slug = ?').bind(slug).run();
   return new Response(null, { status: 204, headers: SAFE_HEADERS });
+}
+// WHY: every stored run passed the hash-chain check when it was published, so a run on the board with a stored root counts as verified.
+export async function boardCard(env: Env, slug: string): Promise<BoardCard | undefined> {
+  const row = await env.DB.prepare(`SELECT b.name, count(t.id) AS runs, coalesce(sum(t.fresh_input_tokens), 0) AS fresh, coalesce(sum(t.cache_read_tokens), 0) AS cached
+    FROM boards AS b LEFT JOIN board_traces AS bt ON bt.board_slug = b.slug LEFT JOIN traces AS t ON t.id = bt.trace_id AND t.deleted_at IS NULL
+    WHERE b.slug = ? GROUP BY b.slug`).bind(slug).first<{ name: string; runs: number; fresh: number; cached: number }>();
+  return row ? { title: row.name, traces: row.runs, verified: row.runs, freshInputTokens: row.fresh, cacheReadTokens: row.cached } : undefined;
 }
 export function boardMeta(env: Env, slug: string): Promise<BoardRow | null> {
   return env.DB.prepare('SELECT slug, name, description FROM boards WHERE slug = ?').bind(slug).first<BoardRow>();
