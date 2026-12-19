@@ -12,6 +12,7 @@ import type { BindParams, Statement as SqlStatement } from 'sql.js';
 
 const SQL = await initSqlJs();
 const migration = await readFile(new URL('../../migrations/0001_init.sql', import.meta.url), 'utf8');
+const boardsMigration = await readFile(new URL('../../migrations/0003_boards.sql', import.meta.url), 'utf8');
 const html = '<!doctype html>\n<html lang="en">\n<head>\n<title>RunGist</title>\n<!-- RUNGIST_METADATA -->\n</head>\n<body>\n<noscript><!-- RUNGIST_TRACE_LINKS --></noscript>\n</body>\n</html>\n';
 const png = await readFile(new URL('../../../core/tests/fixtures/tiny.png', import.meta.url));
 const jpg = await readFile(new URL('../../../core/tests/fixtures/tiny.jpeg', import.meta.url));
@@ -21,7 +22,7 @@ type D1 = Env['DB'];
 type Metadata = NonNullable<Awaited<ReturnType<Env['BUCKET']['head']>>>;
 type Call = (path: string, options?: RequestInit) => Promise<Response>;
 const init = (t: TestContext) => {
-  const db = new SQL.Database(); t.after(() => db.close()); db.run(migration);
+  const db = new SQL.Database(); t.after(() => db.close()); db.run(migration); db.run(boardsMigration); db.run('PRAGMA foreign_keys = ON');
   const objects = new Map<string, Metadata & { bytes: Uint8Array<ArrayBuffer> }>(), writes: string[] = [];
   const readAll = new WeakMap<ReturnType<D1['prepare']>, () => { results: unknown[] }>();
   function prepare(sql: string, params: BindParams = []): ReturnType<D1['prepare']> {
@@ -286,4 +287,172 @@ await test('publication cannot register a screenshot being purged after its R2 m
   assert.deepEqual(db.exec('SELECT id FROM traces'), []);
   assert.deepEqual(db.exec('SELECT trace_id FROM trace_assets'), []);
   assert.equal(await usage(), 0);
+});
+
+const boardKey = /^rgb_[a-f0-9]{64}$/;
+let network = 0;
+const makeBoard = async (call: Call, body: unknown, headers: HeadersInit = { 'CF-Connecting-IP': `198.51.100.${network++ % 250}` }) => call('/api/boards', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers });
+const nexusRun = (title: string) => bundle({ title, sessions: [{ agent: 'codex', requestedModel: 'nexus/auto', provider: 'fireworks-ai', startedAt: at, endedAt: at, rawSha256: 'b'.repeat(64),
+  usage: { calls: 3, freshInputTokens: 100, cacheReadTokens: 900, outputTokens: 40, reasoningTokens: 0 } }],
+  redaction: { ...newReport(), withheldOutputs: 2, replaced: [{ rule: 'api-token', count: 3 }, { rule: 'email-address', count: 1 }, { rule: 'workspace-path', count: 5 }] } });
+
+await test('board creation validates input, stores only the key hash and never lists it', async t => {
+  const { call, db } = init(t);
+  for (const body of [{}, { name: ' ' }, { name: 'x'.repeat(81) }, { name: 'Ok', description: 'y'.repeat(281) }, { name: 'Ok', extra: true }, { name: 'Line\nbreak' }, []]) assert.equal((await makeBoard(call, body)).status, 422);
+  for (const slug of ['ab', 'Has-Caps', 'trailing-', 'a'.repeat(49), 7]) assert.deepEqual(await (await makeBoard(call, { name: 'Ok', slug })).json(), { error: 'INVALID_SLUG' });
+  const leaked = await makeBoard(call, { name: 'Team', description: 'key sk-placeholderfake123456' });
+  assert.equal(leaked.status, 422); assert.equal(await leaked.text(), '{"error":"SECRET_DETECTED"}');
+  assert.equal((await makeBoard(call, '{')).status, 400);
+  assert.equal((await makeBoard(call, ' '.repeat(5000))).status, 413);
+  assert.deepEqual(db.exec('SELECT slug FROM boards'), []);
+
+  const made = await makeBoard(call, { name: '  Platform   Team <b> ', description: 'Agent PRs for "review" & audit', ownerLabel: 'Acme', slug: 'platform-team' }, { 'CF-Connecting-IP': '192.0.2.20' });
+  assert.equal(made.status, 201);
+  const board = await made.json();
+  assert.deepEqual(Object.keys(board).sort(), ['publishToken', 'slug', 'url']);
+  assert.equal(board.url, `${origin}/b/platform-team`); assert.match(board.publishToken, boardKey);
+  const [name, hash] = db.exec('SELECT name, publish_token_hash FROM boards')[0].values[0];
+  assert.equal(name, 'Platform Team <b>'); assert.equal(hash, await sha256(board.publishToken));
+  assert.equal((await makeBoard(call, { name: 'Other', slug: 'platform-team' }, { 'CF-Connecting-IP': '192.0.2.21' })).status, 409);
+  const derived = await (await makeBoard(call, { name: 'Platform Team' }, { 'CF-Connecting-IP': '192.0.2.21' })).json();
+  assert.match(derived.slug, /^platform-team-[a-f0-9]{6}$/);
+  const emoji = await (await makeBoard(call, { name: '🚀' }, { 'CF-Connecting-IP': '192.0.2.21' })).json();
+  assert.match(emoji.slug, /^board-[a-f0-9]{6}$/);
+
+  const listed = await call('/api/boards');
+  const text = await listed.text();
+  assert.ok(!text.includes(board.publishToken) && !text.includes(String(hash)) && !text.includes('publish_token_hash'));
+  const row = JSON.parse(text).boards.find((b: { slug: string }) => b.slug === 'platform-team');
+  assert.deepEqual({ ...row, created_at: '', active_at: '' }, { slug: 'platform-team', name: 'Platform Team <b>', description: 'Agent PRs for "review" & audit', owner_label: 'Acme', created_at: '', active_at: '',
+    run_count: 0, step_count: 0, commit_count: 0, secrets_scrubbed: 0, values_scrubbed: 0, outputs_withheld: 0, nexus_fresh_input_tokens: 0, nexus_cache_read_tokens: 0, nexus_run_count: 0 });
+  assert.equal(row.active_at, row.created_at);
+  const page = await call('/b/platform-team');
+  const markup = await page.text();
+  assert.equal(page.status, 200); assert.equal(page.headers.get('X-Robots-Tag'), 'noindex');
+  assert.match(page.headers.get('Content-Security-Policy') ?? '', /default-src 'none'; script-src 'self'; style-src 'self'/);
+  assert.match(markup, /<title>Platform Team &lt;b&gt; · RunGist proof board<\/title>/);
+  assert.match(markup, /og:description" content="Agent PRs for &quot;review&quot; &amp; audit"/);
+  assert.equal((await call('/b/no-such-board')).status, 404);
+  assert.match((await call('/b/no-such-board')).headers.get('Content-Type') ?? '', /^text\/html/);
+  assert.equal((await call('/boards')).status, 200);
+  assert.equal((await call('/api/boards/no-such-board')).status, 404);
+  assert.equal((await call('/api/boards', { method: 'PUT' })).status, 405);
+});
+
+await test('board creation is rate limited per network before validation', async t => {
+  t.mock.method(Date, 'now', () => 1_750_000_030_000);
+  const { call } = init(t);
+  const headers = { 'CF-Connecting-IP': '192.0.2.30' };
+  for (let i = 0; i < 6; i++) assert.equal((await makeBoard(call, { name: `Board ${i}` }, headers)).status, 201);
+  const limited = await makeBoard(call, '{', headers);
+  assert.equal(limited.status, 429); assert.match(limited.headers.get('Retry-After') ?? '', /^\d+$/);
+  assert.equal((await makeBoard(call, { name: 'Other network' }, { 'CF-Connecting-IP': '192.0.2.31' })).status, 201);
+});
+
+await test('a run publishes straight onto a board with its key, and a wrong key stores nothing', async t => {
+  const { call, env, db, objects } = init(t);
+  const board = await (await makeBoard(call, { name: 'Launch week', slug: 'launch-week' })).json();
+  const other = await (await makeBoard(call, { name: 'Other team', slug: 'other-team' })).json();
+  const run = await nexusRun('Nexus run');
+  const target = (token: string, slug = 'launch-week') => ({ 'X-Board-Slug': slug, 'X-Board-Token': token });
+  for (const [headers, status, error] of [
+    [target('rgb_' + '0'.repeat(64)), 403, 'FORBIDDEN'], [target(other.publishToken), 403, 'FORBIDDEN'], [target('not-a-key'), 403, 'FORBIDDEN'],
+    [target(board.publishToken, 'missing-board'), 404, 'BOARD_NOT_FOUND'], [target(board.publishToken, 'Bad Slug'), 404, 'BOARD_NOT_FOUND'],
+    [{ 'X-Board-Token': board.publishToken }, 400, 'BOARD_SLUG_REQUIRED'], [{ 'X-Board-Slug': 'launch-week' }, 403, 'FORBIDDEN'],
+  ] as const) {
+    const refused = await post(call, run, headers);
+    assert.equal(refused.status, status); assert.deepEqual(await refused.json(), { error });
+  }
+  assert.deepEqual(db.exec('SELECT id FROM traces'), []); assert.equal(objects.size, 0);
+
+  const published = await post(call, run, target(board.publishToken));
+  assert.equal(published.status, 201);
+  const p = await published.json();
+  assert.deepEqual(p.board, { slug: 'launch-week', url: `${origin}/b/launch-week` });
+  const plain = await (await post(call, await bundle({ title: 'Plain run' }))).json();
+  assert.equal(plain.board, undefined);
+  const byAdmin = await (await post(call, await bundle({ title: 'Admin run' }), { 'X-Board-Slug': 'launch-week', 'X-Admin-Token': env.ADMIN_TOKEN })).json();
+  assert.equal(byAdmin.board.slug, 'launch-week');
+
+  const read = await call('/api/boards/launch-week');
+  const text = await read.text(), { board: rollup, traces } = JSON.parse(text);
+  assert.ok(!text.includes('token_hash') && !text.includes(p.manageToken) && !text.includes(board.publishToken));
+  assert.deepEqual(traces.map((row: { id: string }) => row.id).sort(), [p.id, byAdmin.id].sort());
+  const row = traces.find((item: { id: string }) => item.id === p.id);
+  assert.deepEqual([row.secrets_scrubbed, row.values_scrubbed, row.outputs_withheld, row.nexus_fresh_input_tokens, row.nexus_cache_read_tokens, row.root_hash], [3, 9, 2, 100, 900, p.rootHash]);
+  assert.match(row.added_at, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual([rollup.run_count, rollup.step_count, rollup.secrets_scrubbed, rollup.values_scrubbed, rollup.outputs_withheld, rollup.nexus_fresh_input_tokens, rollup.nexus_cache_read_tokens, rollup.nexus_run_count], [2, 2, 3, 9, 2, 100, 900, 1]);
+  assert.equal((await (await call('/api/boards/other-team')).json()).traces.length, 0);
+  assert.deepEqual((await (await call('/api/traces')).json()).traces.map((item: { id: string }) => item.id), [byAdmin.id]);
+  const listed = (await (await call('/api/boards')).json()).boards;
+  assert.deepEqual(listed.map((b: { slug: string }) => b.slug), ['launch-week', 'other-team']);
+  assert.equal(listed[0].run_count, 2);
+});
+
+await test('attach backfills facts for an earlier trace; detach, trace delete and board delete all authenticate and cascade', async t => {
+  const { call, env, db } = init(t);
+  const board = await (await makeBoard(call, { name: 'Review board', slug: 'review-board' })).json();
+  const second = await (await makeBoard(call, { name: 'Second board', slug: 'second-board' })).json();
+  const key = { 'X-Board-Token': board.publishToken }, admin = { 'X-Admin-Token': env.ADMIN_TOKEN };
+  const earlier = await (await post(call, await nexusRun('Earlier run'))).json(), plain = await (await post(call, await bundle({ title: 'Plain run' }))).json();
+  db.run('UPDATE traces SET secrets_scrubbed = NULL, values_scrubbed = NULL, outputs_withheld = NULL, nexus_fresh_input_tokens = NULL, nexus_cache_read_tokens = NULL WHERE id = ?', [earlier.id]);
+  const attach = (slug: string, id: unknown, headers: HeadersInit) => call(`/api/boards/${slug}/traces`, { method: 'POST', headers, body: JSON.stringify({ id }) });
+  assert.equal((await attach('review-board', earlier.id, {})).status, 403);
+  assert.equal((await attach('review-board', earlier.id, { 'X-Board-Token': second.publishToken })).status, 403);
+  assert.equal((await attach('review-board', earlier.id, { 'X-Manage-Token': earlier.manageToken })).status, 403);
+  assert.equal((await attach('missing-board', earlier.id, key)).status, 404);
+  assert.deepEqual(await (await attach('review-board', 'not-an-id', key)).json(), { error: 'INVALID_TRACE_ID' });
+  assert.deepEqual(await (await attach('review-board', `gone-${'0'.repeat(16)}`, key)).json(), { error: 'TRACE_NOT_FOUND' });
+  assert.deepEqual(db.exec('SELECT trace_id FROM board_traces'), []);
+  assert.equal((await attach('review-board', earlier.id, key)).status, 201);
+  assert.equal((await attach('review-board', earlier.id, key)).status, 200);
+  assert.equal((await attach('review-board', plain.id, admin)).status, 201);
+  assert.equal((await attach('second-board', earlier.id, { 'X-Board-Token': second.publishToken })).status, 201);
+  assert.deepEqual(db.exec('SELECT secrets_scrubbed, values_scrubbed, outputs_withheld, nexus_fresh_input_tokens, nexus_cache_read_tokens FROM traces WHERE id = ?', [earlier.id])[0].values[0], [3, 9, 2, 100, 900]);
+  assert.deepEqual(db.exec('SELECT values_scrubbed, nexus_cache_read_tokens FROM traces WHERE id = ?', [plain.id])[0].values[0], [0, null]);
+  const members = async (slug: string) => (await (await call(`/api/boards/${slug}`)).json()).traces.map((row: { id: string }) => row.id).sort();
+  assert.deepEqual(await members('review-board'), [earlier.id, plain.id].sort());
+
+  const detach = (slug: string, id: string, headers: HeadersInit) => call(`/api/boards/${slug}/traces/${id}`, { method: 'DELETE', headers });
+  assert.equal((await detach('review-board', plain.id, {})).status, 403);
+  assert.equal((await detach('review-board', plain.id, { 'X-Board-Token': second.publishToken })).status, 403);
+  assert.equal((await detach('review-board', plain.id, { 'X-Manage-Token': earlier.manageToken })).status, 403);
+  assert.equal((await detach('missing-board', plain.id, key)).status, 404);
+  assert.equal((await detach('review-board', plain.id, { 'X-Manage-Token': plain.manageToken })).status, 204);
+  assert.deepEqual(await (await detach('review-board', plain.id, key)).json(), { error: 'NOT_ON_BOARD' });
+  assert.equal((await call(`/t/${plain.id}.json`)).status, 200);
+  assert.equal((await attach('review-board', plain.id, key)).status, 201);
+  assert.equal((await detach('review-board', plain.id, key)).status, 204);
+  assert.equal((await attach('review-board', plain.id, key)).status, 201);
+  assert.equal((await detach('review-board', plain.id, admin)).status, 204);
+  assert.deepEqual(await members('review-board'), [earlier.id]);
+
+  assert.equal((await call(`/api/traces/${earlier.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${earlier.manageToken}` } })).status, 204);
+  assert.deepEqual(db.exec('SELECT trace_id FROM board_traces'), []);
+  assert.deepEqual(await members('review-board'), []); assert.deepEqual(await members('second-board'), []);
+  assert.equal((await (await call('/api/boards/review-board')).json()).board.run_count, 0);
+
+  assert.equal((await attach('second-board', plain.id, { 'X-Board-Token': second.publishToken })).status, 201);
+  const drop = (slug: string, headers: HeadersInit) => call(`/api/boards/${slug}`, { method: 'DELETE', headers });
+  assert.equal((await drop('second-board', key)).status, 403); assert.equal((await drop('second-board', {})).status, 403);
+  assert.equal((await drop('second-board', { 'X-Board-Token': second.publishToken })).status, 204);
+  assert.equal((await drop('second-board', { 'X-Board-Token': second.publishToken })).status, 404);
+  assert.deepEqual(db.exec('SELECT trace_id FROM board_traces'), []);
+  assert.equal((await call(`/t/${plain.id}.json`)).status, 200);
+  assert.equal((await drop('review-board', admin)).status, 204);
+  assert.deepEqual(db.exec('SELECT slug FROM boards'), []);
+});
+
+await test('the boards migration upgrades a database that already holds traces', async t => {
+  const db = new SQL.Database(); t.after(() => db.close());
+  db.run(migration);
+  db.run("INSERT INTO traces (id, root_hash, title, summary, sessions_json, step_count, checkpoint_count, commit_count, fresh_input_tokens, cache_read_tokens, output_tokens, manage_token_hash, received_at) VALUES ('old-0000000000000000', 'h', 'Old', '', '[]', 1, 0, 0, 0, 0, 0, 'm', 'now')");
+  db.run(boardsMigration); db.run('PRAGMA foreign_keys = ON');
+  assert.deepEqual(db.exec('SELECT title, outputs_withheld, nexus_cache_read_tokens FROM traces')[0].values, [['Old', null, null]]);
+  db.run("INSERT INTO boards VALUES ('team', 'Team', '', NULL, 'hash', 'now')");
+  db.run("INSERT INTO board_traces VALUES ('team', 'old-0000000000000000', 'now')");
+  assert.throws(() => db.run("INSERT INTO board_traces VALUES ('team', 'missing-0000000000000000', 'now')"), /FOREIGN KEY/);
+  assert.throws(() => db.run("INSERT INTO board_traces VALUES ('nobody', 'old-0000000000000000', 'now')"), /FOREIGN KEY/);
+  db.run("DELETE FROM traces WHERE id = 'old-0000000000000000'");
+  assert.deepEqual(db.exec('SELECT * FROM board_traces'), []);
 });
