@@ -12,14 +12,14 @@ export function addUsage(a: Usage, b: Usage): void { for (const k of Object.keys
 export function count(map: Map<string, number>, rule: string): void { map.set(rule, (map.get(rule) ?? 0) + 1); }
 export const ruleCounts = (map: Map<string, number>): RuleCount[] => [...map].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([rule, count]) => ({ rule, count }));
 export const newReport = (): RedactionReport => ({ engineVersion: 'rungist-redact-v1', dropped: [], withheldOutputs: 0, replaced: [], reviewedByPublisher: false });
-export interface ParsedSession {
-  session: SourceSession; steps: RunStep[]; dropped: RuleCount[];
+export interface ParsedSession<A extends string = SourceSession['agent']> {
+  session: Omit<SourceSession, 'agent'> & { agent: A }; steps: RunStep[]; dropped: RuleCount[];
   toolCwds: WeakMap<ToolCall, string>; unsafeToolEvidence: WeakMap<ToolCall, string>;
   commitHints: Map<RunStep, string>;
 }
 export function readLines(raw: string, drops: Map<string, number>, privateKeys: RegExp, inspect?: (this: object, key: string, value: unknown) => void) {
   const rows: Record<string, unknown>[] = [];
-  for (const line of raw.split(/\r?\n/)) {
+  for (const line of raw.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
       const parsed: unknown = JSON.parse(line, function (key, value: unknown) {
@@ -37,7 +37,7 @@ export const bounds = (values: unknown[]): [string, string] => {
   if (!dates.length) throw new Error('Session contains no valid timestamps');
   return [dates[0], dates.at(-1)!];
 };
-export async function parsedSession(raw: string, agent: SourceSession['agent'], provider: string, requestedModel: string, times: [string, string], steps: RunStep[], drops: Map<string, number>, toolCwds: ParsedSession['toolCwds'], commitHints: ParsedSession['commitHints'], unsafeToolEvidence: ParsedSession['unsafeToolEvidence'] = new WeakMap()): Promise<ParsedSession> {
+export async function parsedSession<A extends string>(raw: string, agent: A, provider: string, requestedModel: string, times: [string, string], steps: RunStep[], drops: Map<string, number>, toolCwds: ParsedSession['toolCwds'], commitHints: ParsedSession['commitHints'], unsafeToolEvidence: ParsedSession['unsafeToolEvidence'] = new WeakMap()): Promise<ParsedSession<A>> {
   const usage = zeroUsage();
   for (const [i, step] of steps.entries()) { step.index = i; addUsage(usage, step.usage); }
   return { session: { agent, provider, requestedModel, startedAt: times[0], endedAt: times[1], rawSha256: await sha256(raw), usage }, steps, dropped: ruleCounts(drops), toolCwds, commitHints, unsafeToolEvidence };
@@ -59,7 +59,7 @@ export function commandOf(o: Record<string, unknown>): string | undefined {
   return string(o.cmd) ?? string(o.command) ?? (Array.isArray(o.command) && o.command.every(s => typeof s === 'string') ? o.command.join(' ') : undefined);
 }
 export function makeTool(name: string, args: Record<string, unknown>): ToolCall {
-  const category = /^(?:exec_command|shell(?:_command)?|bash|terminal|run_terminal_cmd|write_stdin)$/i.test(name) ? 'shell' : /^(?:mcp__|mcp\.)/i.test(name) ? 'mcp' : /web|browse|fetch/i.test(name) ? 'web' : /search|grep|glob/i.test(name) ? 'search' : /image|screenshot/i.test(name) ? 'image' : /patch|read|write|edit|file/i.test(name) ? 'file' : 'other';
+  const category = /^(?:exec_command|shell(?:_command)?|run_shell_command|bash|terminal|run_terminal_cmd|write_stdin)$/i.test(name) ? 'shell' : /^(?:mcp__|mcp\.)/i.test(name) ? 'mcp' : /web|browse|fetch/i.test(name) ? 'web' : /search|grep|glob/i.test(name) ? 'search' : /image|screenshot/i.test(name) ? 'image' : /patch|read|write|edit|file/i.test(name) ? 'file' : 'other';
   if (/^write_stdin$/i.test(name)) {
     const chars = string(args.chars)?.trim();
     return { name, category, input: chars ? chars : 'poll running process' };
@@ -99,7 +99,7 @@ export function assistantTitle(messages: string[]): string | undefined {
 export function toolFiles(tool: ToolCall): string[] {
   if (tool.category !== 'file') return [];
   return [...new Set([...tool.input.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm),
-    ...tool.input.matchAll(/"(?:file_path|path)"\s*:\s*"([^"\n]+)"/g)].map(match => match[1].trim()).filter(Boolean))];
+    ...tool.input.matchAll(/"(?:file_path|filePath|path|absolute_path)"\s*:\s*"([^"\n]+)"/g)].map(match => match[1].trim()).filter(Boolean))];
 }
 export function titleFor(tool: ToolCall, cwd?: string): string {
   if (tool.withheld === 'outside-workspace') return 'Inspect outside path';

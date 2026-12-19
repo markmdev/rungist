@@ -1,0 +1,73 @@
+{
+  "sessionId": "synthetic",
+  "startTime": "2026-03-04T10:05:00Z",
+  "lastUpdated": "2026-03-04T10:05:11Z",
+  "messages": [
+    {
+      "type": "user",
+      "timestamp": "2026-03-04T10:05:01Z",
+      "content": [
+        {
+          "text": "Add bounded retries"
+        }
+      ]
+    },
+    {
+      "type": "gemini",
+      "timestamp": "2026-03-04T10:05:02Z",
+      "model": "gemini-test",
+      "content": [
+        {
+          "text": "Use the existing helper."
+        }
+      ],
+      "thoughts": [
+        {
+          "subject": "Hidden"
+        }
+      ],
+      "toolCalls": [
+        {
+          "id": "call",
+          "name": "run_shell_command",
+          "args": {
+            "command": "npm test",
+            "cwd": "/work/retry"
+          },
+          "result": [
+            {
+              "functionResponse": {
+                "name": "run_shell_command",
+                "response": {
+                  "output": "All passed."
+                }
+              }
+            }
+          ],
+          "status": "success",
+          "timestamp": "2026-03-04T10:05:08Z"
+        }
+      ],
+      "tokens": {
+        "input": 120,
+        "output": 4,
+        "cached": 80,
+        "thoughts": 1,
+        "total": 125
+      }
+    },
+    {
+      "type": "gemini",
+      "timestamp": "2026-03-04T10:05:10Z",
+      "model": "gemini-test",
+      "content": "One retry now passes.",
+      "tokens": {
+        "input": 40,
+        "output": 6,
+        "cached": 0,
+        "thoughts": 0,
+        "total": 46
+      }
+    }
+  ]
+}
