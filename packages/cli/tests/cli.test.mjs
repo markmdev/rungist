@@ -199,3 +199,72 @@ await test('verify --github rejects a matching commit outside the claiming sessi
   await writeFile(file, canonicalJson(b));
   await assert.rejects(verify(), { code: 1, stderr: /outside-session/ });
 });
+
+await test('publish --board sends the board slug and key, accepts the key from the environment and refuses half a target', async t => {
+  const { repo, code } = await setup(t);
+  const key = ['rgb', 'c'.repeat(64)].join('_');
+  const seen = [];
+  let attach = true;
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks), rootHash = await sha256(body), id = makeTraceId(JSON.parse(body.toString()).title, rootHash);
+    seen.push({ slug: req.headers['x-board-slug'], key: req.headers['x-board-token'] });
+    res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id, rootHash, manageToken: 'manage_test_xxxxxxxxxx', ...(attach && req.headers['x-board-slug'] ? { board: { slug: req.headers['x-board-slug'] } } : {}) }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const endpoint = `http://127.0.0.1:${server.address().port}`;
+  const publish = (title, args, env = {}) => run(process.execPath, [bin, 'publish', code, '--endpoint', endpoint, '--title', title, ...args], { cwd: repo, env: { ...process.env, RUNGIST_BOARD_KEY: '', ...env } });
+  const first = await publish('On a board', ['--board', 'launch-week', '--board-key', key]);
+  assert.match(first.stdout, new RegExp(`Board: ${endpoint}/b/launch-week`)); assert.ok(!first.stdout.includes(key));
+  await publish('From the environment', ['--board', 'launch-week'], { RUNGIST_BOARD_KEY: key });
+  await publish('No board', [], { RUNGIST_BOARD_KEY: key });
+  assert.deepEqual(seen, [{ slug: 'launch-week', key }, { slug: 'launch-week', key }, { slug: undefined, key: undefined }]);
+  for (const args of [['--board', 'launch-week'], ['--board-key', key], ['--board', 'Launch Week', '--board-key', key], ['--board', 'launch-week', '--board-key', 'not-a-key']]) {
+    await assert.rejects(publish('Refused', args), { code: 1, stderr: /needs --board <slug> and its key/ });
+  }
+  assert.equal(seen.length, 3);
+  attach = false;
+  await assert.rejects(publish('Not attached', ['--board', 'launch-week', '--board-key', key]), { code: 1, stderr: /did not add it to the board/ });
+});
+
+await test('pr-comment renders a receipt for a file or a live URL, matches a pull request and rejects a foreign link', async t => {
+  const { repo, code, sha } = await setup(t);
+  const file = join(repo, 'run.json'), out = join(repo, 'receipt.md');
+  await invoke(repo, 'publish', code, '--title', 'Receipt run', '--dry-run', '--out', file);
+  const stored = await readFile(file, 'utf8'), id = makeTraceId('Receipt run', await sha256(stored));
+  const local = await invoke(repo, 'pr-comment', file);
+  assert.ok(local.stdout.startsWith('<!-- rungist-receipt -->\n### RunGist receipt · Unaltered\n'));
+  assert.match(local.stdout, /\| Commits \| 1 recorded \|/); assert.match(local.stdout, new RegExp(`\\| 2 \\| \`${sha.slice(0, 7)}\` \\| improve app \\|`));
+  assert.match(local.stdout, /outside-workspace outputs withheld/); assert.doesNotMatch(local.stdout, /Replay Agent Run|river signal|publisher@example\.test/);
+  const linked = await invoke(repo, 'pr-comment', file, '--url', `https://rungist.example.test/t/${id}`, '--out', out);
+  assert.match(linked.stdout, /Wrote the receipt to receipt\.md/);
+  assert.ok((await readFile(out, 'utf8')).includes(`**[Replay Agent Run](https://rungist.example.test/t/${id})**`));
+  await assert.rejects(invoke(repo, 'pr-comment', file, '--url', `https://rungist.example.test/t/other-${'0'.repeat(16)}`), { code: 1, stderr: /does not link to this run/ });
+  await assert.rejects(invoke(repo, 'pr-comment', file, '--pr', 'https://example.test/pull/1'), { code: 1, stderr: /pull request URL like/ });
+
+  const server = createServer((req, res) => req.url === `/t/${id}.json` ? res.writeHead(200, { 'Content-Type': 'application/json' }).end(stored) : res.writeHead(404).end());
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const live = `http://127.0.0.1:${server.address().port}/t/${id}`;
+  const mock = join(repo, 'mock-github.mjs'), committedAt = JSON.parse(stored).steps.find(s => s.commit).commit.committedAt;
+  await writeFile(mock, `const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    if (!target.startsWith('https://api.github.com/')) return real(url, init);
+    if (init?.headers?.Authorization !== 'Bearer test-token') throw new Error('Missing GitHub token');
+    if (target === 'https://api.github.com/repos/example/demo/commits/${sha}') return Response.json(${JSON.stringify({ sha, commit: { committer: { date: committedAt } } })});
+    if (target === 'https://api.github.com/repos/example/demo/pulls/7/commits?per_page=100') return Response.json([{ sha: '${sha}', commit: { message: 'improve app' } }, { sha: '${'9'.repeat(40)}', commit: { message: 'manual tweak' } }]);
+    throw new Error('Unexpected URL');
+  };`);
+  const comment = (...flags) => run(process.execPath, ['--import', mock, bin, 'pr-comment', `${live}.md`, '--pr', 'https://github.com/example/demo/pull/7', ...flags], { cwd: repo, env: { ...process.env, GH_TOKEN: 'test-token' } });
+  const receipt = await comment();
+  assert.match(receipt.stdout, /and the root matches the link/);
+  assert.match(receipt.stdout, /\| Pull request \| 1 of 2 commits in example\/demo#7 are recorded in this run \|/);
+  await assert.rejects(comment('--github'), { code: 1, stdout: '', stderr: /outside-session/ });
+  assert.match(receipt.stdout, /\| `9999999` \| manual tweak \| No \|/);
+  assert.ok(receipt.stdout.includes(`**[Replay Agent Run](${live})**`));
+  await writeFile(file, stored.replace('Receipt run', 'Receipt ruN'));
+  await assert.rejects(invoke(repo, 'pr-comment', file), { code: 1 });
+});
