@@ -126,11 +126,13 @@ async function deleteBoard(request: Request, env: Env, slug: string): Promise<Re
 }
 // WHY: every stored run passed the hash-chain check when it was published, so a run on the board with a stored root counts as verified.
 export async function boardCard(env: Env, slug: string): Promise<BoardCard | undefined> {
-  const row = await env.DB.prepare(`SELECT b.name, count(t.id) AS runs, coalesce(sum(t.fresh_input_tokens), 0) AS fresh, coalesce(sum(t.cache_read_tokens), 0) AS cached
-    FROM boards AS b LEFT JOIN board_traces AS bt ON bt.board_slug = b.slug LEFT JOIN traces AS t ON t.id = bt.trace_id AND t.deleted_at IS NULL
-    WHERE b.slug = ? GROUP BY b.slug`).bind(slug).first<{ name: string; runs: number; fresh: number; cached: number }>();
-  return row ? { title: row.name, traces: row.runs, verified: row.runs, freshInputTokens: row.fresh, cacheReadTokens: row.cached } : undefined;
+  const row = await env.DB.prepare(`${BOARD_ROLLUP} WHERE b.slug = ? GROUP BY b.slug`).bind(slug).first<{ name: string; run_count: number; nexus_fresh_input_tokens: number; nexus_cache_read_tokens: number }>();
+  if (!row) return;
+  const { results } = await env.DB.prepare(`SELECT t.root_hash FROM board_traces AS bt JOIN traces AS t ON t.id = bt.trace_id
+    WHERE bt.board_slug = ? AND t.deleted_at IS NULL ORDER BY t.root_hash LIMIT ${MAX_BOARD_TRACES}`).bind(slug).all<{ root_hash: string }>();
+  return { title: row.name, traces: row.run_count, verified: row.run_count, nexusFreshInputTokens: row.nexus_fresh_input_tokens, nexusCacheReadTokens: row.nexus_cache_read_tokens, digest: await boardDigest(slug, results.map(r => r.root_hash)) };
 }
+export const boardDigest = (slug: string, roots: readonly string[]): Promise<string> => sha256([`rungist.board.v1 ${slug}`, ...[...roots].sort()].join('\n'));
 export function boardMeta(env: Env, slug: string): Promise<BoardRow | null> {
   return env.DB.prepare('SELECT slug, name, description FROM boards WHERE slug = ?').bind(slug).first<BoardRow>();
 }

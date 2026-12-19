@@ -5,7 +5,8 @@ import { plural } from '../lib/format.js';
 import { lookupPullRequest } from '../lib/pullrequest.js';
 import type { PullRequestLookup } from '../lib/pullrequest.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
-import { Cross, Shield } from './icons.js';
+import { Cross } from './icons.js';
+import { Mark, petalsOf } from './Rosette.js';
 
 const SHOWN = 8;
 interface Props { bundle: RunGistBundle; id: string | undefined; github: { verified: number; total: number } | undefined; onCopy: (text: string, done: string) => void; onClose: () => void }
@@ -14,7 +15,7 @@ function ReceiptView({ pending, raw }: { pending: Promise<PrReceipt>; raw: boole
   if (raw) return <pre className="rcpt md">{formatPrReceipt(receipt)}</pre>;
   return (
     <div className={`rcpt ${receipt.seal.ok ? '' : 'void'}`}>
-      <h4><Shield mark={receipt.seal.ok ? 'check' : 'cross'} />RunGist receipt · {receipt.seal.ok ? 'Unaltered' : 'VOID'}</h4>
+      <h4><Mark size={18} petals={petalsOf(receipt.seal.rootHash)} />RunGist receipt · {receipt.seal.ok ? 'Unaltered' : 'VOID'}</h4>
       <p><b>{receipt.title}</b> · {plural(receipt.facts.steps, 'step')} · {receipt.agents.join(', ')}</p>
       <dl>{receiptRows(receipt).map(row => <div key={row.check}><dt>{row.check}</dt><dd>{row.result}{row.code && <code>{row.code}</code>}</dd></div>)}</dl>
       {receipt.url ? <a href={receipt.url}>Replay Agent Run</a> : <small>Publish this run to add its replay link.</small>}

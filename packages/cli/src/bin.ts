@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { canonicalJson, computeRootHash, githubCommitStatus, githubCommitUrl, isTraceId, makeTraceId, matchPullRequest, MAX_ASSET_BYTES, MAX_BUNDLE_BYTES, newStep, parsePullRequestUrl, parseTraceUrl, pullRequestCommitsApiUrl, redactBundle, renderPrComment, validateBundle } from '@rungist/core';
+import { canonicalJson, computeRootHash, githubCommitStatus, githubCommitUrl, isTraceId, makeTraceId, matchPullRequest, MAX_BUNDLE_BYTES, MAX_VIDEO_BYTES, newStep, parsePullRequestUrl, parseTraceUrl, pullRequestCommitsApiUrl, redactBundle, renderPrComment, validateBundle } from '@rungist/core';
 import type { RunGistBundle } from '@rungist/core';
 import { assetFrom, storage, storeAsset } from './assets.js';
 import type { Checkpoint } from './assets.js';
@@ -13,12 +13,14 @@ import { makeBundle, publisherLiterals, readBundle, seal, writeBundle } from './
 const str = { type: 'string' } as const;
 const bool = { type: 'boolean' } as const;
 const usage = `Usage: rungist <checkpoint|publish|backfill|verify|pr-comment|delete>
-  checkpoint <caption...> [--image path] [--tests pass|fail] [--test-summary text] [--repo dir]
+  checkpoint <caption...> [--image path] [--video clip.mp4] [--tests pass|fail] [--test-summary text] [--repo dir]
   publish [session ...] [--repo dir] [--title text] [--summary text] [--playbook file]
-          [--endpoint url] [--dry-run] [--out file] [--redact-literal value]... [--public-prompt text] [--write-trailer]
+          [--endpoint url] [--dry-run] [--out file] [--redact-literal value]... [--keep-literal value]... [--public-prompt text]... [--write-trailer]
           [--board slug] [--board-key key]   (the key also reads from RUNGIST_BOARD_KEY)
           Sessions: Codex, Claude Code, Gemini CLI and OpenAI-style .jsonl or .json, or an Aider .md history.
-  backfill --repo dir --bundle file [--screenshots sha:path,...] [--out file]
+  backfill --repo dir --bundle file [--screenshots sha:path,...] [--videos sha:clip.mp4,...] [--redact-literal value]... [--keep-literal value]... [--out file]
+          A video needs a poster image on the same commit. Repeat --public-prompt to replace prompts in order.
+          --keep-literal leaves one automatically hidden value (such as an account name that is also an ordinary word) in place.
   verify <url-or-file> [--github]
   pr-comment <url-or-file> [--url public-trace-url] [--pr github-pull-request-url] [--github] [--out file]
   delete <url-or-id> --token manageToken [--endpoint url]`;
@@ -62,7 +64,7 @@ async function limitedText(res: Response): Promise<string> {
 }
 async function remoteAsset(url: URL): Promise<Uint8Array | undefined> {
   const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
-  if (!res.ok || !res.body || Number(res.headers.get('content-length')) > MAX_ASSET_BYTES) {
+  if (!res.ok || !res.body || Number(res.headers.get('content-length')) > MAX_VIDEO_BYTES) {
     await res.body?.cancel();
     return;
   }
@@ -74,7 +76,7 @@ async function remoteAsset(url: URL): Promise<Uint8Array | undefined> {
       const next = await reader.read();
       if (next.done) break;
       bytes += next.value.length;
-      if (bytes > MAX_ASSET_BYTES) { await reader.cancel(); return; }
+      if (bytes > MAX_VIDEO_BYTES) { await reader.cancel(); return; }
       chunks.push(next.value);
     }
   } finally { reader.releaseLock(); }
@@ -119,26 +121,28 @@ const needOne = (a: string[], hint: string): string => { if (a.length !== 1) thr
 async function main(command: string | undefined, args: string[]): Promise<void> {
   if (!command || command === 'help' || command === '--help' || args.includes('--help')) { console.log(usage); return; }
   if (command === 'checkpoint') {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { repo: str, image: str, tests: str, 'test-summary': str } });
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { repo: str, image: str, video: str, tests: str, 'test-summary': str } });
     const caption = positionals.join(' ').trim();
     if (!caption || (values.tests && values.tests !== 'pass' && values.tests !== 'fail') || (values['test-summary'] !== undefined && !values.tests)) throw new CliError('Provide a caption and use --tests pass|fail with --test-summary.');
     const repo = repoRoot(values.repo ?? process.cwd()), head = commitInfo(repo, maybeGit(repo, 'rev-parse', 'HEAD') ?? '');
     if (!head) throw new CliError('Checkpoint requires an existing Git HEAD.');
     const dir = await storage(repo, true);
     const point: Checkpoint = { sha: head.sha, timestamp: new Date().toISOString(), caption };
+    if (values.video && !values.image) throw new CliError('A video checkpoint needs --image for its poster frame.');
     if (values.image) { const asset = await assetFrom(values.image); await storeAsset(dir, asset); point.asset = asset.descriptor; }
+    if (values.video) { const clip = await assetFrom(values.video, 'video'); await storeAsset(dir, clip); point.video = clip.descriptor; }
     if (values.tests === 'pass' || values.tests === 'fail') point.tests = { status: values.tests, summary: values['test-summary'] ?? '' };
     const name = `${randomUUID()}.json`;
     await writeFile(join(dir, name), canonicalJson(point), { flag: 'wx', mode: 0o600 });
-    console.log(`Saved checkpoint ${name} at ${head.sha.slice(0, 12)}${point.asset ? ' with image' : ''}.`);
+    console.log(`Saved checkpoint ${name} at ${head.sha.slice(0, 12)}${point.video ? ' with image and video' : point.asset ? ' with image' : ''}.`);
     return;
   }
   if (command === 'publish') {
-    const { values: o, positionals } = parseArgs({ args, allowPositionals: true, options: { repo: str, title: str, summary: str, playbook: str, endpoint: str, 'dry-run': bool, out: str, 'redact-literal': { type: 'string', multiple: true }, 'public-prompt': str, 'write-trailer': bool, board: str, 'board-key': str } });
+    const { values: o, positionals } = parseArgs({ args, allowPositionals: true, options: { repo: str, title: str, summary: str, playbook: str, endpoint: str, 'dry-run': bool, out: str, 'redact-literal': { type: 'string', multiple: true }, 'keep-literal': { type: 'string', multiple: true }, 'public-prompt': { type: 'string', multiple: true }, 'write-trailer': bool, board: str, 'board-key': str } });
     const repo = repoRoot(o.repo ?? process.cwd()), destination = o['dry-run'] ? undefined : endpoint(o.endpoint);
     const boardKey = o['board-key'] ?? (o.board ? process.env.RUNGIST_BOARD_KEY : undefined);
     if (o.board ? !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(o.board) || !boardKey || !/^rgb_[a-f0-9]{64}$/.test(boardKey) : boardKey) throw new CliError('Publishing to a board needs --board <slug> and its key (--board-key or RUNGIST_BOARD_KEY).');
-    const { bundle, assets } = await makeBundle({ paths: positionals, repo, ...(o.title !== undefined ? { title: o.title } : {}), ...(o.summary !== undefined ? { summary: o.summary } : {}), ...(o.playbook ? { playbook: o.playbook } : {}), ...(o['public-prompt'] !== undefined ? { publicPrompt: o['public-prompt'] } : {}), literals: o['redact-literal'] ?? [] });
+    const { bundle, assets } = await makeBundle({ paths: positionals, repo, ...(o.title !== undefined ? { title: o.title } : {}), ...(o.summary !== undefined ? { summary: o.summary } : {}), ...(o.playbook ? { playbook: o.playbook } : {}), ...(o['public-prompt']?.length ? { publicPrompts: o['public-prompt'] } : {}), literals: o['redact-literal'] ?? [], ...(o['keep-literal']?.length ? { keep: o['keep-literal'] } : {}) });
     const rootHash = await computeRootHash(bundle), id = makeTraceId(bundle.title, rootHash);
     const total = (items: typeof bundle.redaction.dropped) => items.reduce((n, item) => n + item.count, 0);
     console.log(`${bundle.sessions.length} sessions · ${bundle.steps.length} steps · ${assets.size} assets`);
@@ -158,7 +162,7 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
     return;
   }
   if (command === 'backfill') {
-    const { values: o } = parseArgs({ args, options: { repo: str, bundle: str, screenshots: str, out: str } });
+    const { values: o } = parseArgs({ args, options: { repo: str, bundle: str, screenshots: str, videos: str, out: str, 'redact-literal': { type: 'string', multiple: true }, 'keep-literal': { type: 'string', multiple: true } } });
     if (!o.repo || !o.bundle) throw new CliError('Backfill requires --repo and --bundle.');
     const repo = repoRoot(o.repo), bundle = await readBundle(o.bundle);
     for (const entry of o.screenshots?.split(',') ?? []) {
@@ -179,9 +183,19 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
       step.checkpoint = { ...step.checkpoint, capturedBy: 'backfill', asset: asset.descriptor.sha256 };
       if (oldAsset && !bundle.steps.some(s => s.checkpoint?.asset === oldAsset)) bundle.assets = bundle.assets.filter(a => a.sha256 !== oldAsset);
     }
+    for (const entry of o.videos?.split(',') ?? []) {
+      const colon = entry.indexOf(':'), commit = colon > 0 ? commitInfo(repo, entry.slice(0, colon)) : undefined;
+      const step = commit && bundle.steps.find(s => s.commit?.sha === commit.sha && s.checkpoint?.asset);
+      if (!step?.checkpoint || !entry.slice(colon + 1)) throw new CliError('Each video must use a commit SHA that already has a screenshot, and a path.');
+      const clip = await assetFrom(entry.slice(colon + 1), 'video');
+      await storeAsset(await storage(repo, true), clip);
+      if (!bundle.assets.some(a => a.sha256 === clip.descriptor.sha256)) bundle.assets.push(clip.descriptor);
+      step.checkpoint.video = clip.descriptor.sha256;
+    }
+    bundle.assets.sort((a, b) => a.sha256.localeCompare(b.sha256));
     bundle.steps.sort((a, b) => a.startedAt.localeCompare(b.startedAt)).forEach((s, i) => { s.index = i; });
     attachGit(repo, bundle.steps, new Map(bundle.sessions.flatMap((s, i) => s.repo ? [[i, s.repo.startCommit]] : [])));
-    const privacy = { repoRoot: repo, literalValues: await publisherLiterals(repo, []) };
+    const privacy = { repoRoot: repo, literalValues: await publisherLiterals(repo, o['redact-literal'] ?? [], o['keep-literal']) };
     const clean = redactBundle(bundle, privacy);
     for (const session of clean.sessions) if (session.repo?.url.includes('[REDACTED]')) delete session.repo;
     const hash = await seal(clean, privacy), path = o.out ?? o.bundle;

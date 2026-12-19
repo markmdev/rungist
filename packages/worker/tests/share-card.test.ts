@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { cacheReadShare, digestRows, NEXUS_SHARE_LABEL, SEAL_EXTENT, sealGeometry } from '@rungist/core';
 
 // WHY: the Worker package exports only its entry, and this file runs from dist/tests, one level below the compiled module.
 const card = await import(new URL('../share-card.js', import.meta.url).href) as typeof import('../src/share-card.js');
 const { badgeText, cachedShare, escapeXml, renderBoardOgSvg, renderOgMetaTags, renderTraceBadgeSvg, renderTraceOgSvg, textWidth, traceCardFromRow, wrapWords } = card;
+const board = { title: 'Fireworks Buildathon', traces: 12, verified: 12, nexusFreshInputTokens: 554_172, nexusCacheReadTokens: 18_509_025, digest: 'c5f0ce250bdae711a0b98fd1586da0033ff43bd40c70fcde8e3f7cf9afcb45db' };
 
 const selfBuild = { title: 'RunGist — Self-build on Fireworks Nexus Auto', rootHash: 'b4033cd81a57a4fe'.padEnd(64, '0'), steps: 19, commits: 4, checkpoints: 3, freshInputTokens: 179_011, cacheReadTokens: 4_362_613, nexus: true };
 const site2api = { title: 'Site2API — Browser workflow compiler on Fireworks Nexus Auto', rootHash: '1ee3ecfaaa2c60a7'.padEnd(64, '0'), steps: 28, commits: 4, checkpoints: 2, freshInputTokens: 375_161, cacheReadTokens: 14_146_412, nexus: true };
@@ -23,28 +25,53 @@ const texts = (svg: string) => [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)"
   x: Number(x), y: Number(y), body, end: attrs.includes('text-anchor="end"'), middle: attrs.includes('text-anchor="middle"'), length: Number(attrs.match(/textLength="([\d.]+)"/)?.[1] ?? 0),
 }));
 
+const hrefs = (svg: string) => [...new Set([...svg.matchAll(/href="([^"]+)"/g)].map(m => m[1]))];
+const ids = (svg: string) => [...svg.matchAll(/ id="([^"]+)"/g)].map(m => m[1]);
+const ROSETTE_LEFT = 930 - SEAL_EXTENT * 2.06;
+
 await test('the trace card is a self-contained 1200×630 SVG built from the real numbers', () => {
   const svg = renderTraceOgSvg(selfBuild, { host: 'rungist.example.test' });
   wellFormed(svg);
   assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="1200" height="630" viewBox="0 0 1200 630"/);
   assert.equal(svg.replace('xmlns="http://www.w3.org/2000/svg"', '').includes('http'), false);
-  assert.doesNotMatch(svg, /<image|<script|<foreignObject|@import|url\((?!#)/);
-  assert.deepEqual([...svg.matchAll(/href="([^"]+)"/g)].map(m => m[1]), ['#seal-top', '#seal-bottom']);
-  for (const fact of ['sha256:b4033cd81a57a4fe', '>19<', '>STEPS<', '>4<', '>COMMITS<', '>3<', '>CHECKPOINTS<', '96.1% of input tokens were cache reads on Fireworks Nexus', 'UNALTERED', 'VERIFIED', '19 OF 19 LINKS', 'rungist.example.test']) assert.ok(svg.includes(fact), fact);
-  assert.ok(renderTraceOgSvg(site2api).includes('97.4% of input tokens were cache reads on Fireworks Nexus'));
+  assert.doesNotMatch(svg, /<image|<script|<foreignObject|<style|style="|@import|url\((?!#)/);
+  assert.equal(new Set(ids(svg)).size, ids(svg).length);
+  for (const href of hrefs(svg)) assert.ok(href.startsWith('#') && ids(svg).includes(href.slice(1)), href);
+  for (const [, id] of svg.matchAll(/url\(#([^)]+)\)/g)) assert.ok(ids(svg).includes(id), id);
+  for (const fact of ['>19<', '>STEPS<', '>4<', '>COMMITS<', '>3<', '>CHECKPOINTS<', '>96.1%<', '>NEXUS CACHE READS<', '>SHA-256 CHAIN · 19 LINKS<', '>b4033cd81a57a4fe<', 'rungist.example.test', `sha256:${selfBuild.rootHash}`]) assert.ok(svg.includes(fact), fact);
+  assert.ok(renderTraceOgSvg(site2api).includes('>97.4%<'));
 });
 
-await test('the cache bar and the Nexus name appear only when the record carries them', () => {
+await test('the seal on a card is a guilloché rosette cut from the root hash, never a pill or a rubber stamp', () => {
+  const svg = renderTraceOgSvg(selfBuild), again = renderTraceOgSvg({ ...selfBuild }), other = renderTraceOgSvg(site2api);
+  assert.equal(svg, again);
+  const geometry = sealGeometry(selfBuild.rootHash), bands = (card: string) => ['seal-a', 'seal-b', 'seal-r'].map(id => card.match(new RegExp(`<path id="${id}" d="([^"]+)"`))?.[1]);
+  assert.deepEqual(bands(svg), [geometry.bandA, geometry.bandB, geometry.rose]);
+  for (const [i, band] of bands(svg).entries()) assert.notEqual(band, bands(other)[i]);
+  assert.ok(svg.includes(geometry.ticks) && !other.includes(geometry.ticks));
+  assert.equal((svg.match(/<use href="#seal-a"/g) ?? []).length, geometry.lobes);
+  assert.ok(svg.length < 60_000, `${svg.length} bytes`);
+  const [upper, lower] = digestRows(selfBuild.rootHash);
+  assert.equal(texts(svg).filter(t => t.y === 543).map(t => t.body).join(''), upper);
+  assert.ok(texts(svg).some(t => t.y === 566 && t.body === lower));
+  for (const card of [svg, other, renderBoardOgSvg(board), renderTraceBadgeSvg(selfBuild)]) {
+    assert.doesNotMatch(card, /UNALTERED|seal-top|seal-bottom|<textPath|#FF6A2B|#FFA074|rx="1[0-9]"|>sha256:/i);
+  }
+  assert.throws(() => renderTraceOgSvg({ ...selfBuild, rootHash: 'not-a-hash' }), TypeError);
+});
+
+await test('the cache figure and the Nexus name appear only when the record carries them', () => {
   const plain = { ...selfBuild, title: 'Retry helper' };
   const dry = renderTraceOgSvg({ ...plain, cacheReadTokens: 0 });
-  assert.doesNotMatch(dry, /cache reads|Fireworks/);
+  assert.doesNotMatch(dry, /CACHE READS|cache reads|Fireworks|NEXUS/);
   const other = renderTraceOgSvg({ ...plain, nexus: false });
-  assert.match(other, /96\.1% of input tokens were cache reads</);
-  assert.doesNotMatch(other, /Fireworks/);
+  assert.match(other, />96\.1%<.*>CACHE READS</);
+  assert.doesNotMatch(other, /Fireworks|NEXUS/);
   assert.doesNotMatch(renderTraceOgSvg({ ...plain, commits: 0, checkpoints: 0 }), /COMMIT|CHECKPOINT/);
-  assert.match(renderTraceOgSvg({ ...plain, steps: 1, commits: 1, checkpoints: 1 }), />STEP<.*>COMMIT<.*>CHECKPOINT</);
+  assert.match(renderTraceOgSvg({ ...plain, steps: 1, commits: 1, checkpoints: 1 }), />STEP<.*>COMMIT<.*>CHECKPOINT<.*>SHA-256 CHAIN · 1 LINK</);
   assert.equal(cachedShare(0, 0), undefined);
   assert.equal(cachedShare(375_161, 14_146_412), '97.4%');
+  assert.equal(cachedShare(375_161, 14_146_412), cacheReadShare({ freshInputTokens: 375_161, cacheReadTokens: 14_146_412 }));
 });
 
 await test('titles wrap on word boundaries, stay inside the text column and never reach the seal', () => {
@@ -54,7 +81,7 @@ await test('titles wrap on word boundaries, stay inside the text column and neve
     wellFormed(svg);
     const lines = texts(svg).filter(t => t.x === 72 && t.y > 200 && t.y < 400);
     assert.ok(lines.length >= 1 && lines.length <= 3, name);
-    for (const line of lines) assert.ok(line.x + line.length <= 72 + 690 + 1, `${line.body} is ${line.length} wide`);
+    for (const line of lines) assert.ok(line.x + line.length <= ROSETTE_LEFT - 28 + 1, `${line.body} is ${line.length} wide`);
   }
   const words = new Set(long.split(' '));
   const lines = texts(renderTraceOgSvg({ ...selfBuild, title: long })).filter(t => t.x === 72 && t.y > 200 && t.y < 400).map(t => t.body);
@@ -71,14 +98,14 @@ await test('every text run on the card sits inside the frame, even with the larg
       if (t.middle) continue;
       const left = t.end ? t.x - t.length : t.x, right = t.end ? t.x : t.x + t.length;
       assert.ok(left >= 72 - 0.5 && right <= 1128 + 0.5, `${t.body}: ${left}–${right}`);
-      if (t.y > 400 && t.y < 480) assert.ok(right < 984 - 126, `${t.body} runs under the seal`);
+      if (t.y > 120 && t.y < 500) assert.ok(right < ROSETTE_LEFT, `${t.body} runs under the seal`);
     }
   }
 });
 
 await test('hostile titles are escaped everywhere they appear', () => {
   const hostile = '</title><script>alert("x")</script> & \u0000\u0008 \'quoted\' ]]>';
-  for (const svg of [renderTraceOgSvg({ ...selfBuild, title: hostile }), renderBoardOgSvg({ title: hostile, traces: 2, verified: 2, freshInputTokens: 1, cacheReadTokens: 9 })]) {
+  for (const svg of [renderTraceOgSvg({ ...selfBuild, title: hostile }), renderBoardOgSvg({ ...board, title: hostile })]) {
     wellFormed(svg);
     assert.doesNotMatch(svg, /<script|\u0000|\u0008/);
     assert.ok(svg.includes('&lt;/title&gt;&lt;script&gt;'));
@@ -94,6 +121,7 @@ await test('the README badge states the real counts and is exactly as wide as it
     const svg = renderTraceBadgeSvg(trace);
     wellFormed(svg);
     const width = Number(svg.match(/^<svg[^>]* width="(\d+)" height="20"/)?.[1]), [brand, text] = texts(svg);
+    assert.match(svg, /<path id="badge-r" d="/);
     assert.equal(brand.body, 'RunGist');
     assert.equal(text.body, badgeText(trace));
     assert.ok(Math.abs(text.length - (textWidth(text.body, 11) + 0.2 * ([...text.body].length - 1))) < 0.11);
@@ -104,15 +132,23 @@ await test('the README badge states the real counts and is exactly as wide as it
   }
 });
 
-await test('the board card counts runs and only stamps a fully verified board', () => {
-  const whole = renderBoardOgSvg({ title: 'Fireworks Buildathon', traces: 12, verified: 12, freshInputTokens: 554_172, cacheReadTokens: 18_509_025 }, { host: 'rungist.example.test' });
+await test('the board card states the same Nexus cache share, under the same label, as the board page', () => {
+  const whole = renderBoardOgSvg(board, { host: 'rungist.example.test' });
   wellFormed(whole);
-  for (const fact of ['Fireworks Buildathon', '>12<', '>RUNS<', '>VERIFIED<', '97.1% of input tokens were cache reads across the board', 'UNALTERED', '12 OF 12 RUNS', 'PROOF BOARD']) assert.ok(whole.includes(fact), fact);
-  const partial = renderBoardOgSvg({ title: 'Team', traces: 12, verified: 9, freshInputTokens: 0, cacheReadTokens: 0 });
-  assert.ok(partial.includes('PARTIAL') && partial.includes('9 OF 12 RUNS'));
-  assert.doesNotMatch(partial, /UNALTERED|cache reads/);
-  assert.ok(renderBoardOgSvg({ title: 'New', traces: 0, verified: 0, freshInputTokens: 0, cacheReadTokens: 0 }).includes('EMPTY'));
-  assert.ok(renderBoardOgSvg({ title: 'Over', traces: 3, verified: 7, freshInputTokens: 0, cacheReadTokens: 0 }).includes('3 OF 3 RUNS'));
+  const share = cacheReadShare({ freshInputTokens: board.nexusFreshInputTokens, cacheReadTokens: board.nexusCacheReadTokens })!;
+  assert.equal(share, '97.1%');
+  const figure = texts(whole).find(t => t.body === NEXUS_SHARE_LABEL.toUpperCase())!;
+  assert.ok(texts(whole).some(t => t.body === share && t.x === figure.x && t.y === figure.y - 26));
+  for (const fact of ['Fireworks Buildathon', '>12<', '>RUNS<', '>VERIFIED<', '>PROOF BOARD<', '>BOARD DIGEST · SHA-256 OF 12 RUN ROOTS<', `${NEXUS_SHARE_LABEL} ${share}`]) assert.ok(whole.includes(fact), fact);
+  assert.doesNotMatch(whole, /of input tokens|across the board/);
+  assert.match(whole, /<path id="seal-a" d="/);
+  const partial = renderBoardOgSvg({ ...board, title: 'Team', verified: 9, nexusFreshInputTokens: 0, nexusCacheReadTokens: 0 });
+  assert.ok(partial.includes('12 runs, 9 verified'));
+  assert.doesNotMatch(partial, /cache share|CACHE SHARE/);
+  assert.ok(whole.includes('url(#seal-metal)') && !partial.includes('seal-metal'));
+  assert.ok(renderBoardOgSvg({ ...board, title: 'New', traces: 0, verified: 0 }).includes('>0<'));
+  assert.ok(renderBoardOgSvg({ ...board, title: 'Over', traces: 3, verified: 7 }).includes('3 runs, 3 verified'));
+  assert.notEqual(renderBoardOgSvg({ ...board, digest: 'ab'.repeat(32) }).match(/<path id="seal-a" d="([^"]+)"/)?.[1], whole.match(/<path id="seal-a" d="([^"]+)"/)?.[1]);
 });
 
 await test('meta tags are escaped and pick the large card only when an image is given', () => {

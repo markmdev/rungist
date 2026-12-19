@@ -55,7 +55,7 @@ The raw session log never leaves the publisher's machine. Parsing, scrubbing and
 
 ## The bundle
 
-A bundle holds the run's title and summary, its sessions (agent, provider, requested model, token usage, repository), its steps, the image assets the steps refer to, a redaction report, and its provenance.
+A bundle holds the run's title and summary, its sessions (agent, provider, requested model, token usage, repository), its steps, the image and clip assets the steps refer to, a redaction report, and its provenance.
 
 A step is one beat of the story: a prompt, a milestone or a checkpoint. It carries the agent's messages, its tool calls with input and output capped at 4 KB each, and optionally a commit, the files that changed, and a screenshot with a test result.
 
@@ -63,7 +63,7 @@ A step is one beat of the story: a prompt, a milestone or a checkpoint. It carri
 | --- | --- |
 | Bundle size | 1.5 MB |
 | Steps | 400 |
-| Images per bundle | 24, each up to 1 MB (PNG, JPEG or WebP) |
+| Media per bundle | 24 files: images up to 1 MB (PNG, JPEG or WebP), clips up to 8 MB (MP4) |
 | Diff kept per file | 12 KB |
 | Session read in the browser | 50 MB |
 
@@ -122,13 +122,13 @@ Referrer-Policy: no-referrer
 
 A trace is untrusted content written by an agent and published by a stranger, so the page that renders it allows no inline script, no inline style, no third-party origin except GitHub's API, and no framing. Unlisted traces and missing pages carry `X-Robots-Tag: noindex`.
 
-Published images are served with `Content-Security-Policy: default-src 'none'; sandbox`, and an upload is accepted only if its bytes parse as a well-formed PNG, JPEG or WebP whose SHA-256 matches the name it was uploaded under.
+Published images and clips are served with `Content-Security-Policy: default-src 'none'; sandbox`, and an upload is accepted only if its bytes parse as a well-formed PNG, JPEG, WebP or MP4 whose SHA-256 matches the name it was uploaded under. A clip is stored with its frame size and length, must travel with a still poster on the same checkpoint, and is hashed by the viewer like every image when a reader verifies the run.
 
 Share cards and badges are built to live under the same policy. They are SVG drawn by the Worker from stored facts, with every string XML-escaped, no script, no external reference and no embedded font. The share kit previews the same-origin `card.svg` and draws it to a canvas in the tab to produce the PNG.
 
 ## Storage
 
-**R2** holds the bytes: `traces/<id>.json` for each canonical bundle and `assets/<sha256>` for each image. Writes are create-only, so a stored bundle is never overwritten.
+**R2** holds the bytes: `traces/<id>.json` for each canonical bundle and `assets/<sha256>` for each image or clip. Writes are create-only, so a stored bundle is never overwritten.
 
 **D1** holds what the Worker needs without opening a bundle:
 
@@ -144,8 +144,8 @@ Design choices worth knowing:
 
 - **The quota fails closed.** The Worker reserves bytes in D1 before each R2 write and keeps the reservation if the write's outcome is ambiguous, up to a global ceiling of 5 GB. If a write is interrupted, reconcile `storage_objects` against R2 before removing a leftover reservation.
 - **Tokens are stored as hashes.** The management token and a board's publish key are shown once and only their SHA-256 is kept.
-- **Publishing is rate limited** to 10 traces and 60 image uploads a minute per network.
-- **Deleting a trace** removes its JSON and hides its URL. Content-addressed images stay available, because another trace may refer to the same bytes.
+- **Publishing is rate limited** to 10 traces and 60 media uploads a minute per network.
+- **Deleting a trace** removes its JSON and hides its URL. Content-addressed images stay available, because another trace may refer to the same bytes. A clip is served only through a trace that refers to it, so it goes with the trace.
 - **An exact duplicate** returns a conflict and does not mint a second management token.
 
 ## Routes
@@ -159,6 +159,7 @@ Design choices worth knowing:
 | `/t/<id>/card.svg`, `/t/<id>/badge.svg` | The share card and the README badge. |
 | `/b/<slug>/card.svg` | The share card for a Proof Board. |
 | `/a/<sha256>` | A published image. |
+| `/t/<id>/media/<sha256>` | A clip or image of that trace, with byte ranges (`206`) so a browser can seek. |
 | `/b/<slug>` | A Proof Board. |
-| `POST /api/traces`, `PUT /api/assets/<sha256>`, `DELETE /api/traces/<id>` | Publish, upload an image, take down. |
+| `POST /api/traces`, `PUT /api/assets/<sha256>`, `DELETE /api/traces/<id>` | Publish, upload an image or clip, take down. |
 | `/install.sh` | The CLI installer. |

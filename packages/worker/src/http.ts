@@ -77,3 +77,12 @@ export async function admin(request: Request, env: Env): Promise<boolean> {
   if (!env.ADMIN_TOKEN || !candidate || candidate.length > 1024) return false;
   return equalHashes(await sha256(candidate), await sha256(env.ADMIN_TOKEN));
 }
+export interface ByteRange { offset: number; length: number }
+// WHY: a video element asks for the file in pieces, so one byte range is honoured and anything unreadable falls back to the whole file.
+export function byteRange(header: string | null, size: number): ByteRange | 'unsatisfiable' | undefined {
+  const m = header?.match(/^bytes=(\d{0,15})-(\d{0,15})$/);
+  if (!m || (!m[1] && !m[2])) return;
+  if (!m[1]) { const length = Math.min(size, Number(m[2])); return length > 0 ? { offset: size - length, length } : 'unsatisfiable'; }
+  const start = Number(m[1]), end = m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
+  return start < size && start <= end ? { offset: start, length: end - start + 1 } : 'unsatisfiable';
+}

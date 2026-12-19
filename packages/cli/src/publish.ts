@@ -10,7 +10,8 @@ import { attachGit, CliError, commitInfo, isErrno, maybeGit } from './git.js';
 
 const MAX_SESSION_BYTES = 64 * 1024 * 1024;
 const secretName = /KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|DATABASE_URL|CREDENTIAL|PASSWD|(?:^|_)(?:AUTH|PASS|DSN|(?:DB|POSTGRES|REDIS|MONGO(?:DB)?)_URL)(?:_|$)/i;
-export async function publisherLiterals(repo: string, custom: string[]): Promise<string[]> {
+// WHY: an account name can also be an ordinary word or a function name; the publisher may keep such a value after reviewing it.
+export async function publisherLiterals(repo: string, custom: string[], keep: readonly string[] = []): Promise<string[]> {
   const values = [userInfo().username, hostname(), maybeGit(repo, 'config', '--get', 'user.email') ?? '', ...custom];
   for (const [key, value] of Object.entries(process.env)) if (value && secretName.test(key)) values.push(value);
   const entries = await readdir(repo, { withFileTypes: true });
@@ -19,13 +20,13 @@ export async function publisherLiterals(repo: string, custom: string[]): Promise
     if ((await stat(path)).size > 1024 * 1024) throw new CliError('An environment file exceeds 1 MiB; review it before publishing.');
     values.push(...Object.values(parseEnv(await readFile(path, 'utf8'))).filter((s): s is string => !!s));
   }
-  return values.filter(Boolean);
+  return values.filter(value => value && (custom.includes(value) || !keep.includes(value)));
 }
 async function optionalRead(path: string): Promise<string | undefined> {
   try { return await readFile(path, 'utf8'); }
   catch (error) { if (isErrno(error, 'ENOENT')) return; throw error; }
 }
-async function parseSession(path: string): Promise<ParsedSession> {
+async function parseSession(path: string, repo: string): Promise<ParsedSession> {
   const info = await stat(path);
   if (!info.isFile() || info.size > MAX_SESSION_BYTES) throw new CliError('Session must be a regular file no larger than 64 MiB.');
   const bytes = await readFile(path), raw = bytes.toString('utf8');
@@ -36,6 +37,9 @@ async function parseSession(path: string): Promise<ParsedSession> {
     throw new CliError(`${basename(path)} is not a session this build can read: ${error.message}`);
   }
   parsed.session.rawSha256 = await sha256(bytes);
+  // WHY: a session started in another folder records that folder's repository, which is not the one being published.
+  const [cwd] = sessionCwds(raw);
+  if (parsed.session.repo && cwd && isAbsolute(cwd) && !inside(repo, await realpath(cwd).catch((error: unknown) => { if (isErrno(error, 'ENOENT', 'ENOTDIR', 'EACCES')) return cwd; throw error; }))) delete parsed.session.repo;
   return parsed;
 }
 async function discover(repo: string): Promise<string> {
@@ -90,12 +94,12 @@ function checkpointSteps(repo: string, parsed: ParsedSession[], checkpoints: Che
     if (!fromAgent) nearest.steps.push(step);
     used.add(step);
     step.title = point.caption;
-    step.checkpoint = { caption: point.caption, capturedBy: 'rungist-checkpoint', ...(point.asset ? { asset: point.asset.sha256 } : {}), ...(point.tests ? { tests: point.tests } : {}) };
+    step.checkpoint = { caption: point.caption, capturedBy: 'rungist-checkpoint', ...(point.asset ? { asset: point.asset.sha256 } : {}), ...(point.asset && point.video ? { video: point.video.sha256 } : {}), ...(point.tests ? { tests: point.tests } : {}) };
     const commit = commitInfo(repo, point.sha);
     if (commit) step.commit = commit;
   }
 }
-export interface PublishInput { paths: string[]; repo: string; title?: string; summary?: string; playbook?: string; publicPrompt?: string; literals: string[] }
+export interface PublishInput { paths: string[]; repo: string; title?: string; summary?: string; playbook?: string; publicPrompts?: string[]; literals: string[]; keep?: string[] }
 function normalizeGitRemote(remote: string | undefined): string | undefined {
   if (!remote) return;
   const ssh = remote.match(/^git@([^:]+):(.+?)(?:\.git)?$/);
@@ -107,7 +111,7 @@ export async function makeBundle(input: PublishInput): Promise<{ bundle: RunGist
   const repoRemoteUrl = normalizeGitRemote(maybeGit(repo, 'remote', 'get-url', 'origin'));
   const repoBranch = maybeGit(repo, 'rev-parse', '--abbrev-ref', 'HEAD') ?? 'main';
   const paths = input.paths.length ? input.paths : [await discover(repo)];
-  const parsed = (await Promise.all(paths.map(parseSession))).sort((a, b) => a.session.startedAt.localeCompare(b.session.startedAt));
+  const parsed = (await Promise.all(paths.map(path => parseSession(path, repo)))).sort((a, b) => a.session.startedAt.localeCompare(b.session.startedAt));
   const assets: Assets = new Map();
   const checkpoints = await readCheckpoints(repo, assets);
   for (const p of parsed) {
@@ -146,16 +150,17 @@ export async function makeBundle(input: PublishInput): Promise<{ bundle: RunGist
   redaction.dropped = [...drop].sort(([a], [b]) => a.localeCompare(b)).map(([rule, count]) => ({ rule, count }));
   steps.sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.session - b.session).forEach((s, i) => { s.index = i; });
   attachGit(repo, steps, startBySession);
-  if (input.publicPrompt !== undefined) {
+  if (input.publicPrompts?.length) {
     const prompts = steps.filter(s => s.prompt !== undefined);
-    const first = prompts.shift();
-    if (!first) throw new CliError('No prompt is present to replace.');
-    first.prompt = input.publicPrompt; first.promptEdited = true;
-    for (const s of prompts) { delete s.prompt; redaction.dropped.push({ rule: 'publisher-prompt-override', count: 1 }); }
+    if (prompts.length < input.publicPrompts.length) throw new CliError(prompts.length ? `Only ${prompts.length} prompts are present to replace.` : 'No prompt is present to replace.');
+    for (const [i, s] of prompts.entries()) {
+      if (i < input.publicPrompts.length) { s.prompt = input.publicPrompts[i]; s.promptEdited = true; }
+      else { delete s.prompt; redaction.dropped.push({ rule: 'publisher-prompt-override', count: 1 }); }
+    }
   }
   const bundle: RunGistBundle = { schemaVersion: 'rungist.v1', title: input.title ?? 'Coding-agent run', summary: input.summary ?? '', sessions: parsed.map(p => p.session), steps, assets: [...assets.values()].map(a => a.descriptor).sort((a, b) => a.sha256.localeCompare(b.sha256)), redaction, provenance: { algorithm: 'sha256-chain-v1', stepHashes: [] } };
   if (input.playbook) bundle.playbook = { writtenBy: 'publisher', markdown: await readFile(input.playbook, 'utf8') };
-  const privacy = { repoRoot: repo, literalValues: await publisherLiterals(repo, input.literals) };
+  const privacy = { repoRoot: repo, literalValues: await publisherLiterals(repo, input.literals, input.keep) };
   const clean = redactBundle(bundle, privacy, cwds, outside);
   for (const p of clean.sessions) if (p.repo && (!isSafeRepoUrl(p.repo.url) || p.repo.url.includes('[REDACTED]'))) delete p.repo;
   await seal(clean, privacy);

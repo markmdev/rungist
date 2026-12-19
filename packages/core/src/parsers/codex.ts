@@ -2,7 +2,7 @@ import { object, splitUsage } from './import.js';
 import type { Measurements } from './import.js';
 import { isSafeRepoUrl } from '../validate.js';
 import type { RunStep, ToolCall, Usage } from '../schema.js';
-import { addUsage, argumentsOf, bounds, commitFromOutput, content, count, isCheckpoint, isTest, makeTool, nat, newStep, number, parsedSession, readLines, record, string, timestamp, titleFor, toolFiles, zeroUsage } from './shared.js';
+import { addUsage, argumentsOf, array, bounds, commandOf, commitFromOutput, content, count, isCheckpoint, isTest, makeTool, nat, newStep, number, parsedSession, readLines, record, string, timestamp, titleFor, toolFiles, zeroUsage } from './shared.js';
 import type { ParsedSession } from './shared.js';
 
 const privateKeys = /^(?:creator_.*|base_instructions|developer_instructions|world_state|reasoning|rate_limits|response_id|thread_id|session_id|turn_id|root_turn_id)$/;
@@ -16,6 +16,10 @@ function backend(response: unknown): string | undefined {
       if (id) return id;
     } catch (error) { if (error instanceof DOMException && error.name === 'InvalidCharacterError') continue; throw error; }
   }
+}
+function fileUriPath(value: string | undefined): string | undefined {
+  if (!value || !/^file:\/\//i.test(value)) return value;
+  try { return decodeURIComponent(new URL(value).pathname); } catch (error) { if (error instanceof TypeError || error instanceof URIError) return value; throw error; }
 }
 function tokenUsage(p: Record<string, unknown>, measurements?: Measurements): Usage {
   const raw = p.usage ?? p.token_usage ?? p;
@@ -56,6 +60,7 @@ export async function parseCodex(raw: string, measurements?: Measurements): Prom
       if (output !== undefined) outputs.set(p.call_id, { output, ...(at ? { at } : {}) });
     }
   }
+  const claimed = new Set(rows.flatMap(row => { const p = record(row.payload); return row.type === 'response_item' && p.type === 'function_call' && typeof (p.call_id ?? p.id) === 'string' ? [String(p.call_id ?? p.id)] : []; }));
   const steps: RunStep[] = [];
   const toolCwds = new WeakMap<ToolCall, string>(), unsafeEvidence = new WeakMap<ToolCall, string>();
   const commitHints = new Map<RunStep, string>();
@@ -78,25 +83,28 @@ export async function parseCodex(raw: string, measurements?: Measurements): Prom
       if (current && at > current.endedAt) current.endedAt = at;
       continue;
     }
-    if (row.type !== 'response_item') continue;
-    if (p.type === 'message') {
+    // WHY: newer Codex builds run shell commands from inside a scripted tool, so the command exists only as its own completion record.
+    const ran = row.type === 'event_msg' ? record(p.item) : {}, scripted = ran.type === 'CommandExecution' && typeof ran.id === 'string' && !claimed.has(ran.id);
+    if (row.type !== 'response_item' && !scripted) continue;
+    if (!scripted && p.type === 'message') {
       if (p.role !== 'user' && p.role !== 'assistant') { count(drops, p.role === 'developer' ? 'developer-message' : 'unlisted-role'); continue; }
       const body = content(p.content);
       if (body === undefined) continue;
       if (p.role === 'user') {
         const trimmed = body.trim();
         if (trimmed.startsWith('<environment_context>') && trimmed.endsWith('</environment_context>')) { count(drops, 'environment-context'); continue; }
+        if (/^# AGENTS\.md instructions\b[^\n]*\n+<INSTRUCTIONS>/.test(trimmed) || (trimmed.startsWith('<user_instructions>') && trimmed.endsWith('</user_instructions>'))) { count(drops, 'agent-instructions'); continue; }
         start(at, 'prompt', 'User prompt').prompt = body;
       }
       else { const s = current ?? start(at, 'milestone', 'Agent response'); s.messages.push(body); if (at > s.endedAt) s.endedAt = at; }
       continue;
     }
-    if (p.type !== 'function_call' && p.type !== 'web_search_call') continue;
-    const id = string(p.call_id ?? p.id);
+    if (!scripted && p.type !== 'function_call' && p.type !== 'web_search_call') continue;
+    const id = string(scripted ? ran.id : p.call_id ?? p.id);
     if (id) { if (seen.has(id)) { count(drops, 'duplicate-tool-call'); continue; } seen.add(id); }
-    const completion = id ? completions.get(id) : undefined, output = id ? outputs.get(id) : undefined;
-    const i = completion?.item ?? {}, args = p.type === 'web_search_call' ? record(p.action) : argumentsOf(p.arguments, privateKeys, drops);
-    const call = makeTool(string(p.name) ?? (p.type === 'web_search_call' ? 'web_search' : 'tool'), args);
+    const completion = id ? completions.get(id) : undefined, output = id && !scripted ? outputs.get(id) : undefined;
+    const i = completion?.item ?? {}, shell = array(ran.command), args = scripted ? { cmd: shell.length === 3 && /^-l?c$/.test(String(shell[1])) ? shell[2] : commandOf(ran) } : p.type === 'web_search_call' ? record(p.action) : argumentsOf(p.arguments, privateKeys, drops);
+    const call = makeTool(scripted ? 'exec_command' : string(p.name) ?? (p.type === 'web_search_call' ? 'web_search' : 'tool'), args);
     const fuller = content(i.aggregated_output ?? i.output ?? i.stdout) ?? content(record(i.output).content);
     const body = fuller ?? output?.output;
     if (body !== undefined) call.output = body;
@@ -106,7 +114,7 @@ export async function parseCodex(raw: string, measurements?: Measurements): Prom
     if (exit !== undefined) call.exitCode = exit;
     const duration = i.duration_ms ?? i.durationMs ?? (typeof i.duration === 'number' ? i.duration : typeof record(i.duration).secs === 'number' ? Number(record(i.duration).secs) * 1000 + Number(record(i.duration).nanos ?? 0) / 1e6 : undefined);
     if (typeof duration === 'number' && duration >= 0 && Number.isSafeInteger(Math.round(duration))) call.durationMs = Math.round(duration);
-    const cwd = string(i.cwd ?? i.workdir ?? args.cwd ?? args.workdir) ?? contextCwd;
+    const cwd = fileUriPath(string(i.cwd ?? i.workdir ?? args.cwd ?? args.workdir)) ?? contextCwd;
     if (cwd) toolCwds.set(call, cwd);
     const sha = /\bgit\s+commit\b/.test(call.input) ? commitFromOutput(body) : undefined;
     const checkpoint = isCheckpoint(call);

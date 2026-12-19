@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import initSqlJs from 'sql.js';
-import { canonicalJson, computeStepHashes, detectImageMeta, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, newReport, newStep, sha256, UNTRUSTED_HEADER, zeroUsage } from '@rungist/core';
+import { cacheReadShare, canonicalJson, computeStepHashes, detectImageMeta, detectVideoMeta, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, newReport, newStep, sha256, NEXUS_SHARE_LABEL, UNTRUSTED_HEADER, zeroUsage } from '@rungist/core';
 import type { Asset, RunGistBundle } from '@rungist/core';
 import { handleRequest } from '@rungist/worker';
 import type { Env } from '@rungist/worker';
@@ -16,6 +16,7 @@ const boardsMigration = await readFile(new URL('../../migrations/0003_boards.sql
 const html = '<!doctype html>\n<html lang="en">\n<head>\n<title>RunGist</title>\n<!-- RUNGIST_METADATA -->\n</head>\n<body>\n<noscript><!-- RUNGIST_TRACE_LINKS --></noscript>\n</body>\n</html>\n';
 const png = await readFile(new URL('../../../core/tests/fixtures/tiny.png', import.meta.url));
 const jpg = await readFile(new URL('../../../core/tests/fixtures/tiny.jpeg', import.meta.url));
+const mp4 = await readFile(new URL('../../../core/tests/fixtures/tiny.mp4', import.meta.url));
 const at = '2025-12-16T01:00:00.000Z';
 const origin = 'https://rungist.example.test';
 type D1 = Env['DB'];
@@ -52,10 +53,10 @@ const init = (t: TestContext) => {
     } },
     BUCKET: {
       async head(key) { return objects.get(key) ?? null; },
-      async get(key) {
+      async get(key, options) {
         const obj = objects.get(key);
         if (!obj) return null;
-        const res = new Response(obj.bytes);
+        const res = new Response(options ? obj.bytes.slice(options.range.offset, options.range.offset + options.range.length) : obj.bytes);
         return { ...obj, body: res.body!, text: () => res.text() };
       },
       async put(key, contents, options) {
@@ -490,7 +491,7 @@ await test('a run serves its receipt card and badge, a board serves its card, an
   await put(call, meta.sha256, png);
   const run = await bundle({ title: 'Card <run> & "quotes"', sessions: [{ agent: 'codex', requestedModel: 'nexus/auto', provider: 'fireworks-ai', startedAt: at, endedAt: at, rawSha256: 'b'.repeat(64), usage: { calls: 3, freshInputTokens: 100, cacheReadTokens: 900, outputTokens: 20, reasoningTokens: 0 } }] }, meta);
   const published = await (await post(call, run)).json();
-  for (const [name, facts] of [['card', ['HOW IT WAS BUILT', '90.0% of input tokens were cache reads on Fireworks Nexus', `sha256:${published.rootHash.slice(0, 16)}`, 'rungist.example.test']], ['badge', ['RunGist verified: 2 steps · 90.0% cached']]] as const) {
+  for (const [name, facts] of [['card', ['HOW IT WAS BUILT', '>90.0%<', '>NEXUS CACHE READS<', `>${published.rootHash.slice(0, 16)}<`, '<path id="seal-a" d="', 'rungist.example.test']], ['badge', ['RunGist verified: 2 steps · 90.0% cached']]] as const) {
     const res = await call(`/t/${published.id}/${name}.svg`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('Content-Type'), 'image/svg+xml; charset=utf-8');
@@ -500,12 +501,15 @@ await test('a run serves its receipt card and badge, a board serves its card, an
     const svg = await res.text();
     assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'));
     for (const fact of facts) assert.ok(svg.includes(fact), fact);
-    assert.doesNotMatch(svg, /<script|<run>|onload=/);
+    assert.doesNotMatch(svg, /<script|<run>|onload=|UNALTERED|seal-top|>sha256:/);
     const head = await call(`/t/${published.id}/${name}.svg`, { method: 'HEAD' });
     assert.deepEqual([head.status, head.headers.get('Content-Type'), await head.text()], [200, 'image/svg+xml; charset=utf-8', '']);
     assert.equal((await call(`/t/${published.id}/${name}.svg`, { method: 'POST' })).status, 404);
   }
   assert.equal((await call(`/t/${published.id}/other.svg`)).status, 404);
+  const icon = await call('/favicon.svg');
+  assert.deepEqual([icon.status, icon.headers.get('Content-Type')], [200, 'image/svg+xml; charset=utf-8']);
+  assert.match(await icon.text(), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="64" height="64".*<path id="icon-r" d="/);
   assert.equal((await call(`/t/missing-run-0123456789abcdef/card.svg`)).status, 404);
   const page = await (await call(`/t/${published.id}`)).text();
   assert.ok(page.includes(`property="og:image" content="${origin}/a/${meta.sha256}"`));
@@ -514,15 +518,92 @@ await test('a run serves its receipt card and badge, a board serves its card, an
   const board = await (await makeBoard(call, { name: 'Card board' })).json();
   const empty = await call(`/b/${board.slug}/card.svg`);
   assert.equal(empty.status, 200);
-  assert.match(await empty.text(), /PROOF BOARD.*EMPTY/s);
+  const emptySvg = await empty.text();
+  assert.match(emptySvg, /PROOF BOARD.*>0<.*>RUNS<.*BOARD DIGEST · SHA-256 OF 0 RUN ROOTS/s);
   assert.equal((await call(`/api/boards/${board.slug}/traces`, { method: 'POST', body: JSON.stringify({ id: published.id }), headers: { 'X-Board-Token': board.publishToken, 'CF-Connecting-IP': '198.51.100.251' } })).status, 201);
   const full = await call(`/b/${board.slug}/card.svg`);
   assert.deepEqual([full.status, full.headers.get('Content-Type')], [200, 'image/svg+xml; charset=utf-8']);
   const boardSvg = await full.text();
-  for (const fact of ['Card board', '90.0% of input tokens were cache reads across the board', '1 OF 1 RUNS']) assert.ok(boardSvg.includes(fact), fact);
+  for (const fact of ['Card board', '>90.0%<', `>${NEXUS_SHARE_LABEL.toUpperCase()}<`, 'BOARD DIGEST · SHA-256 OF 1 RUN ROOT<']) assert.ok(boardSvg.includes(fact), fact);
+  assert.notEqual(boardSvg.match(/<path id="seal-a" d="([^"]+)"/)![1], emptySvg.match(/<path id="seal-a" d="([^"]+)"/)![1]);
   assert.equal((await call(`/b/${board.slug}/card.svg`, { method: 'HEAD' })).status, 200);
   assert.equal((await call('/b/no-such-board/card.svg')).status, 404);
   await call(`/api/traces/${published.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${published.manageToken}` } });
   assert.equal((await call(`/t/${published.id}/card.svg`)).status, 404);
-  assert.match(await (await call(`/b/${board.slug}/card.svg`)).text(), /0 OF 0 RUNS/);
+  assert.equal(await (await call(`/b/${board.slug}/card.svg`)).text(), emptySvg);
+});
+
+await test('the board card and the board page state one Nexus cache share, whatever else is on the board', async t => {
+  const { call } = init(t);
+  const board = await (await makeBoard(call, { name: 'Mixed board', slug: 'mixed-board' })).json();
+  const key = { 'X-Board-Slug': 'mixed-board', 'X-Board-Token': board.publishToken };
+  const usage = (freshInputTokens: number, cacheReadTokens: number) => ({ calls: 3, freshInputTokens, cacheReadTokens, outputTokens: 40, reasoningTokens: 0 });
+  const nexus = (title: string, fresh: number, cached: number) => bundle({ title, sessions: [{ agent: 'codex', requestedModel: 'nexus/auto', provider: 'fireworks-ai', startedAt: at, endedAt: at, rawSha256: 'b'.repeat(64), usage: usage(fresh, cached) }] });
+  const other = await bundle({ title: 'Another provider', sessions: [{ agent: 'codex', requestedModel: 'gpt-test', provider: 'openai', startedAt: at, endedAt: at, rawSha256: 'c'.repeat(64), usage: usage(500_000, 100_000) }] });
+  for (const run of [await nexus('Nexus one', 375_161, 14_146_412), await nexus('Nexus two', 179_011, 4_362_613), other]) assert.equal((await post(call, run, key)).status, 201);
+  const { board: rollup } = await (await call('/api/boards/mixed-board')).json();
+  const page = cacheReadShare({ freshInputTokens: rollup.nexus_fresh_input_tokens, cacheReadTokens: rollup.nexus_cache_read_tokens })!;
+  assert.equal(page, '97.1%');
+  assert.deepEqual([rollup.run_count, rollup.nexus_run_count], [3, 2]);
+  const svg = await (await call('/b/mixed-board/card.svg')).text();
+  const figures = [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]*)<\/text>/g)].map(([, x, y, body]) => ({ x, y: Number(y), body }));
+  const label = figures.find(f => f.body === NEXUS_SHARE_LABEL.toUpperCase())!;
+  assert.deepEqual(figures.filter(f => f.x === label.x && f.y === label.y - 26).map(f => f.body), [page]);
+  assert.deepEqual(figures.filter(f => /^\d+(?:\.\d)?%$/.test(f.body)).map(f => f.body), [page]);
+  assert.ok(svg.includes(`3 runs, 3 verified, ${NEXUS_SHARE_LABEL} ${page}`));
+  assert.ok(svg.includes('>3<') && svg.includes('BOARD DIGEST · SHA-256 OF 3 RUN ROOTS'));
+});
+
+await test('a clip checkpoint uploads as MP4 and plays back from its run in byte ranges', async t => {
+  const { call, db } = init(t);
+  const still = { ...detectImageMeta(png)!, sha256: await sha256(png), bytes: png.length }, clip = { ...detectVideoMeta(mp4)!, sha256: await sha256(mp4), bytes: mp4.length };
+  assert.deepEqual([clip.mediaType, clip.width, clip.height, clip.durationMs], ['video/mp4', 64, 36, 1000]);
+  const cut = mp4.subarray(0, mp4.length - 9);
+  assert.equal((await put(call, await sha256(cut), cut)).status, 415);
+  const uploaded = await put(call, clip.sha256, mp4);
+  assert.equal(uploaded.status, 201); assert.deepEqual(await uploaded.json(), clip);
+  assert.equal((await put(call, clip.sha256, mp4)).status, 204);
+  await put(call, still.sha256, png);
+  const steps = (checkpoint: { asset?: string; video?: string }): RunGistBundle['steps'] => [newStep(at, 'prompt', 'Cut the film'), { ...newStep(at, 'checkpoint', 'First cut'), index: 1, checkpoint: { capturedBy: 'agent', ...checkpoint } }];
+  const film = async (checkpoint: { asset?: string; video?: string }, assets: Asset[], title = 'Film run') => { const s = steps(checkpoint); return bundle({ title, steps: s, assets, provenance: { algorithm: 'sha256-chain-v1', stepHashes: await computeStepHashes(s) } }); };
+  for (const [checkpoint, assets] of [[{ video: clip.sha256 }, [clip]], [{ asset: clip.sha256 }, [clip]], [{ asset: still.sha256, video: still.sha256 }, [still]], [{ asset: still.sha256, video: clip.sha256 }, [still, { ...clip, durationMs: undefined }]]] as const) {
+    const refused = await post(call, await film(checkpoint, assets.map(a => JSON.parse(JSON.stringify(a)))));
+    assert.equal(refused.status, 422);
+  }
+  const published = await (await post(call, await film({ asset: still.sha256, video: clip.sha256 }, [still, clip]))).json();
+  assert.match(published.id, /^film-run-/);
+  const path = `/t/${published.id}/media/${clip.sha256}`, whole = await call(path);
+  assert.deepEqual([whole.status, whole.headers.get('Content-Type'), whole.headers.get('Accept-Ranges'), whole.headers.get('Content-Length'), whole.headers.get('Content-Range'), whole.headers.get('X-Content-Type-Options'), whole.headers.get('Cache-Control')],
+    [200, 'video/mp4', 'bytes', String(mp4.length), null, 'nosniff', 'public, max-age=31536000, immutable']);
+  assert.deepEqual(Buffer.from(await whole.arrayBuffer()), mp4);
+  for (const [range, from, to] of [['bytes=0-99', 0, 99], ['bytes=100-', 100, mp4.length - 1], ['bytes=-64', mp4.length - 64, mp4.length - 1], [`bytes=2000-${mp4.length + 500}`, 2000, mp4.length - 1], ['bytes=0-0', 0, 0]] as const) {
+    const part = await call(path, { headers: { Range: range } });
+    assert.deepEqual([part.status, part.headers.get('Content-Range'), part.headers.get('Content-Length'), part.headers.get('Content-Type'), part.headers.get('Accept-Ranges')], [206, `bytes ${from}-${to}/${mp4.length}`, String(to - from + 1), 'video/mp4', 'bytes'], range);
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), mp4.subarray(from, to + 1), range);
+  }
+  for (const range of [`bytes=${mp4.length}-`, 'bytes=-0', 'bytes=9-3']) {
+    const past = await call(path, { headers: { Range: range } });
+    assert.deepEqual([past.status, past.headers.get('Content-Range'), await past.text()], [416, `bytes */${mp4.length}`, ''], range);
+  }
+  for (const ignored of ['items=0-9', 'bytes=0-9,20-29', 'bytes=-']) assert.equal((await call(path, { headers: { Range: ignored } })).status, 200, ignored);
+  const head = await call(path, { method: 'HEAD', headers: { Range: 'bytes=0-9' } });
+  assert.deepEqual([head.status, head.headers.get('Content-Range'), head.headers.get('Content-Length'), await head.text()], [206, `bytes 0-9/${mp4.length}`, '10', '']);
+  const poster = await call(`/t/${published.id}/media/${still.sha256}`);
+  assert.deepEqual([poster.status, poster.headers.get('Content-Type')], [200, 'image/png']);
+  assert.equal((await call(`/a/${still.sha256}`)).status, 200);
+  assert.equal((await call(`/a/${clip.sha256}`)).status, 404);
+  assert.equal((await call(path, { method: 'POST' })).status, 404);
+  assert.equal((await call(`/t/${published.id}/media/${'0'.repeat(64)}`)).status, 404);
+  const stranger = await (await post(call, await bundle({ title: 'No media here' }))).json();
+  assert.equal((await call(`/t/${stranger.id}/media/${clip.sha256}`)).status, 404);
+  const page = await (await call(`/t/${published.id}`)).text();
+  assert.ok(page.includes(`property="og:image" content="${origin}/a/${still.sha256}"`));
+  assert.match((await call(`/t/${published.id}`)).headers.get('Content-Security-Policy')!, /media-src 'self'/);
+  db.run('UPDATE traces SET deleted_at = ? WHERE id = ?', [at, published.id]);
+  assert.equal((await call(path)).status, 404);
+  db.run('UPDATE traces SET deleted_at = NULL WHERE id = ?', [published.id]);
+  assert.equal((await call(path, { method: 'HEAD' })).status, 200);
+  assert.equal((await (await call('/api/traces')).json()).traces.length, 0);
+  assert.equal((await call(`/api/traces/${published.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${published.manageToken}` } })).status, 204);
+  assert.equal((await call(path)).status, 404);
 });

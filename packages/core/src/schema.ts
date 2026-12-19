@@ -23,7 +23,7 @@ export interface RunStep {
   messages: string[]; tools: ToolCall[]; usage: Usage;
   commit?: { sha: string; message: string; committedAt: string };
   changes?: { source: 'git' | 'tool' | 'heredoc'; files: FileChange[] };
-  checkpoint?: { asset?: string; caption?: string; capturedBy: 'agent' | 'rungist-checkpoint' | 'backfill'; tests?: { status: 'pass' | 'fail'; summary: string } };
+  checkpoint?: { asset?: string; video?: string; caption?: string; capturedBy: 'agent' | 'rungist-checkpoint' | 'backfill'; tests?: { status: 'pass' | 'fail'; summary: string } };
 }
 export interface ToolCall {
   name: string; category: 'shell' | 'file' | 'search' | 'web' | 'image' | 'mcp' | 'other';
@@ -34,7 +34,7 @@ export interface FileChange {
   path: string; status: 'added' | 'modified' | 'deleted'; additions: number; deletions: number; diff?: string;
 }
 export interface Asset {
-  sha256: string; mediaType: 'image/png' | 'image/jpeg' | 'image/webp'; bytes: number; width: number; height: number;
+  sha256: string; mediaType: 'image/png' | 'image/jpeg' | 'image/webp' | 'video/mp4'; bytes: number; width: number; height: number; durationMs?: number;
 }
 export interface RedactionReport {
   engineVersion: string; dropped: RuleCount[]; withheldOutputs: number; replaced: RuleCount[]; reviewedByPublisher: boolean;

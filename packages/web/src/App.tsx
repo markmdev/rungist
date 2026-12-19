@@ -9,6 +9,8 @@ import type { Proof, ProofCheck, Trace } from './lib/proof.js';
 import type { Router } from './lib/router.js';
 import { useDocumentEvent } from './shared-hooks/useDocumentEvent.js';
 import { AgentCard } from './components/AgentCard.js';
+import { Ambient } from './components/Ambient.js';
+import { Flagships } from './components/Flagships.js';
 import { Drawer } from './components/Drawer.js';
 import type { Tab } from './components/Drawer.js';
 import { Check } from './components/icons.js';
@@ -84,13 +86,14 @@ function Studio({ trace, check, featured, player, notify, onOpen, onHome, onBoar
   return <>
     <TopBar current={{ id: trace.id, title: bundle.title, local }} proof={proof} featured={featured} onOpen={onOpen} onHome={onHome} onBoards={onBoards} onImport={onImport} onShare={() => setKit(true)} onSeal={() => { setTab('proof'); proof.recompute(); }} />
     {banner}
+    {trace.id && featured.length > 1 && featured.slice(0, 3).some(f => f.id === trace.id) && <Flagships featured={featured} current={trace.id} onOpen={onOpen} />}
     <div className="views" role="group" aria-label="View">
       <button aria-pressed={!reading} onClick={() => show(false)}>Time Machine</button>
       <button aria-pressed={reading} onClick={() => show(true)}>Read Recipe</button>
     </div>
     {reading
-      ? <RecipeView bundle={bundle} onSelectStep={timeline} onOpenCompare={index => { timeline(index); setCompare(true); }} {...(trace.id ? { onOpenShare: () => setKit(true) } : {})} />
-      : <Stage bundle={bundle} calls={strip.calls} player={player} now={safe} compare={compare} onCompare={setCompare} nexus={nexus} onInspect={() => setTab('changed')} onTelemetry={() => setTab('telemetry')} />}
+      ? <RecipeView bundle={bundle} id={trace.id} onSelectStep={timeline} onOpenCompare={index => { timeline(index); setCompare(true); }} {...(trace.id ? { onOpenShare: () => setKit(true) } : {})} />
+      : <Stage bundle={bundle} id={trace.id} calls={strip.calls} player={player} now={safe} compare={compare} onCompare={setCompare} nexus={nexus} onInspect={() => setTab('changed')} onTelemetry={() => setTab('telemetry')} />}
     {tab && <Drawer proof={proof} id={trace.id} local={local} index={step} call={safe.call} tab={tab} onTab={setTab} onStep={i => { player.pause(); player.goto(i); }} onClose={() => setTab(undefined)} onCopy={copy} />}
     {kit && <ShareKitModal trace={bundle} traceUrl={trace.id ? `${location.origin}/t/${trace.id}` : undefined} step={step} onCopyAgent={copyAgent} onPrCard={() => { setKit(false); setCard(true); }} onClose={() => setKit(false)} />}
     {card && <PrCard bundle={bundle} id={trace.id} github={github} onCopy={copy} onClose={() => setCard(false)} />}
@@ -112,6 +115,7 @@ export function App({ router }: { router: Router }) {
   const bar = (crumbs: string[] = [], at?: 'boards') => <TopBar crumbs={crumbs} {...(at ? { at } : {})} onHome={() => go('/')} onBoards={() => go('/boards')} onImport={openImport} />;
 
   return <>
+    <Ambient />
     {view.kind === 'trace' && <Studio key={view.key} trace={view.trace} check={view.check} featured={featured} player={router.player} notify={notify} onOpen={id => go(`/t/${id}`)} onHome={() => go('/')} onBoards={() => go('/boards')} onImport={openImport}
       onDeleted={() => { notify('Trace deleted. The link no longer works.'); void router.home(); }} />}
     {view.kind === 'boards' && <>{bar(['Boards'], 'boards')}<BoardsPage boards={view.boards} onOpen={slug => go(`/b/${slug}`)} onNew={() => setCreating(true)} /></>}

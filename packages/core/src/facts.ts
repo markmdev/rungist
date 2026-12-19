@@ -20,7 +20,7 @@ const ruleLabels: Record<string, string> = {
   reasoning: 'Reasoning blobs', world_state: 'World state', 'unlisted-record': 'Record types not on the allow-list', 'developer-message': 'Developer messages', 'creator_*': 'Creator account fields',
   base_instructions: 'Base instructions', rate_limits: 'Rate-limit and credit fields', response_id: 'Raw response ids', sidechain: 'Subagent side chains', 'duplicate-tool-call': 'Duplicate tool calls',
   developer_instructions: 'Developer instructions', root_turn_id: 'Root turn ids', 'invalid-jsonl': 'Unreadable lines', 'non-main-chain': 'Abandoned branches', 'meta-message': 'Meta messages',
-  'unlisted-role': 'Message roles not on the allow-list', 'publisher-prompt-override': 'Prompts replaced by the publisher', agent_id: 'Agent ids', 'environment-context': 'Environment context blocks',
+  'unlisted-role': 'Message roles not on the allow-list', 'publisher-prompt-override': 'Prompts replaced by the publisher', agent_id: 'Agent ids', 'environment-context': 'Environment context blocks', 'agent-instructions': 'Agent instruction files (AGENTS.md)',
   accountUuid: 'Account ids', organizationUuid: 'Organization ids', sessionId: 'Session ids', requestId: 'Request ids', turn_id: 'Turn ids', thread_id: 'Thread ids', session_id: 'Session ids',
 };
 export const redactionRuleLabel = (rule: string): string => ruleLabels[rule] ?? rule;
@@ -70,6 +70,7 @@ export function traceFacts(bundle: RunGistBundle): TraceFacts {
     ...(nexus.length ? { nexus: { sessions: nexus.length, models: [...new Set(nexus.map(s => s.requestedModel))], usage: measuredUsage(nexus), unreported: unreportedUsage(nexus) } } : {}),
   };
 }
+export const NEXUS_SHARE_LABEL = 'Fireworks Nexus cache share';
 export const cacheReadShare = (usage: Pick<Usage, 'freshInputTokens' | 'cacheReadTokens'>): string | undefined => {
   const input = usage.freshInputTokens + usage.cacheReadTokens;
   return input > 0 ? `${(usage.cacheReadTokens / input * 100).toFixed(1)}%` : undefined;

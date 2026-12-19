@@ -13,12 +13,12 @@ export function Transport({ bundle, calls, player, now }: Props) {
   const dragging = useRef(false);
   const head = useCallback((el: HTMLDivElement | null) => {
     if (!el) return undefined;
-    const off = player.onFrame(x => { el.style.left = `${x * 100}%`; });
+    const off = player.onFrame((x, glide) => { el.classList.toggle('glide', glide); el.style.setProperty('--x', String(x)); });
     return () => { off(); };
   }, [player]);
   const lit = useCallback((el: HTMLDivElement | null) => {
     if (!el) return undefined;
-    const off = player.onFrame(x => { el.style.clipPath = `inset(0 ${100 - x * 100}% 0 0)`; });
+    const off = player.onFrame((x, glide) => { el.classList.toggle('glide', glide); el.style.clipPath = `inset(0 ${100 - x * 100}% 0 0)`; });
     return () => { off(); };
   }, [player]);
   const slots = useMemo(() => bundle.steps.flatMap((s, step) => s.tools.length ? calls.filter(c => c.step === step) : [undefined]), [bundle, calls]);
@@ -51,7 +51,7 @@ export function Transport({ bundle, calls, player, now }: Props) {
         <div className="marks">{starts.map((x, i) => <span key={i} className={`${i === now.step ? 'on' : labels[i].shown ? '' : 'quiet'} ${labels[i].flipped ? 'end' : ''}`} style={{ left: `${x * 100}%` }}>{sLabel(i)}</span>)}</div>
         <div className={`bars ${dense ? 'dense' : ''}`}>{bars}</div>
         <div className={`bars lit ${dense ? 'dense' : ''}`} ref={lit}>{bars}</div>
-        <div className="flags">{slots.map((c, i) => c?.flag ? <i key={i} className={c.flag === 'commit' ? 'c' : ''} title={c.flag === 'commit' ? 'Commit' : 'Test run'} style={{ left: `${(i + .5) / total * 100}%` }} /> : null)}</div>
+        <div className="flags">{slots.map((c, i) => c?.flag ? <i key={i} className={c.flag === 'commit' ? 'c' : ''} title={c.flag === 'commit' ? 'Commit' : 'Test run'} style={{ left: `${(i + .5) / total * 100}%` }} /> : null)}{starts.map((x, i) => bundle.steps[i].checkpoint?.asset ? <i key={`k${i}`} className={bundle.steps[i].checkpoint?.video ? 'k clip' : 'k'} title={bundle.steps[i].checkpoint?.video ? 'Video checkpoint' : 'Checkpoint'} style={{ left: `${x * 100}%` }} /> : null)}</div>
         <div className="head" ref={head} />
         {tip && <div className="tip" style={{ left: `${tip.x}%` }}>{tip.text}</div>}
       </div>

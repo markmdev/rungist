@@ -1,3 +1,4 @@
+import { isVideo } from '@rungist/core';
 import type { RunGistBundle } from '@rungist/core';
 import { loadAsset } from './api.js';
 import { verifyCommits } from './github.js';
@@ -40,10 +41,11 @@ export class ProofCheck {
     for (const listener of this.listeners) listener();
   }
   private checkImages(): void {
-    if (!this.trace.id || !this.trace.bundle.assets.length) return;
+    const id = this.trace.id;
+    if (!id || !this.trace.bundle.assets.length) return;
     const mine = ++this.imageTurn;
     this.set({ images: 'checking' });
-    void verifyAssets(this.trace.bundle, loadAsset).then(images => { if (mine === this.imageTurn) this.set({ images }); });
+    void verifyAssets(this.trace.bundle, (hash, asset) => loadAsset(hash, isVideo(asset) ? id : undefined)).then(images => { if (mine === this.imageTurn) this.set({ images }); });
   }
   private async run(bundle: RunGistBundle, served: string | undefined, animate: boolean): Promise<void> {
     const mine = ++this.turn;

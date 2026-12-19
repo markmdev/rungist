@@ -8,6 +8,7 @@ import { draft, readSession } from '../dist/lib/importer.js';
 import { agentLink, badgeMarkdown, callRows, chapters, factLine, postLength, promptChapters, receiptName, recipeFacts, reportBlocks, sharePost, stepLink, when } from '../dist/lib/recipe.js';
 import { sampleCodex } from '../dist/lib/samples.js';
 
+const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const SHOT_A = 'a'.repeat(64), SHOT_B = 'b'.repeat(64);
 const usage = (fresh, cached) => ({ calls: 1, freshInputTokens: fresh, cacheReadTokens: cached, outputTokens: 100, reasoningTokens: 0 });
 const at = minute => `2026-12-16T21:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -141,8 +142,9 @@ await test('the recipe shows prompt, checkpoint and one outcome line, and keeps 
   assert.equal(html.match(/Copy prompt/g).length, 1);
   assert.match(html, /The publisher did not publish its prompt\./);
   assert.match(html, /Same prompt\. The agent keeps going/);
-  assert.match(html, /Inspect 3 tool calls/);
-  assert.match(html, /1 failed, then the run carried on/);
+  assert.deepEqual([...html.matchAll(/class="cx-line".*?<\/button>/gs)].map(m => text(m[0].slice(m[0].indexOf('>') + 1))), [
+    '3 actions 2 files +124 −2 1 failed, then carried on screenshot checkpoint Expand', '2 actions 1 file +9 −5 screenshot checkpoint Expand', '2 actions commit 3333333 Expand',
+  ]);
   assert.equal(html.match(/Compare before \/ after/g).length, 1);
   assert.match(html, new RegExp(`href="https://github.com/example/orchard/commit/1111111aaaaaaa"[^>]*>commit 1111111<`));
   assert.match(html, /\+124/);
@@ -150,7 +152,11 @@ await test('the recipe shows prompt, checkpoint and one outcome line, and keeps 
   assert.match(html, /Share this build/);
   assert.equal(html.match(/aria-expanded="false"/g).length >= 3, true);
   assert.doesNotMatch(html, /aria-expanded="true"/);
-  assert.doesNotMatch(html, /npm test|npm run build|rcp-calls"/);
+  const rails = [...html.matchAll(/<button type="button" class="cx-line" aria-expanded="false" aria-controls="([^"]+)">/g)].map(m => m[1]);
+  assert.ok(rails.length >= 3);
+  for (const id of rails) assert.ok(html.includes(`<div class="cx-body" id="${id}" inert="">`), id);
+  assert.equal(html.split('class="cx-body"').length - 1, rails.length);
+  assert.doesNotMatch(html.replace(/<div class="cx-body".*?<\/ol>.*?<\/div><\/div><\/div>/gs, '').replace(/<div class="cx-ghost".*?<\/div><\/div>/gs, ''), /npm test|npm run build/);
   assert.equal(html.match(/<img /g).length, 2);
 });
 

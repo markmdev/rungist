@@ -6,7 +6,9 @@ import type { BoardCheck, RunSeal } from '../lib/board.js';
 import { download } from '../lib/download.js';
 import { day, num, plural } from '../lib/format.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
-import { Cross, Plus, Search, Shield } from './icons.js';
+import { NEXUS_SHARE_LABEL } from '@rungist/core';
+import { Cross, Plus, Search } from './icons.js';
+import { Mark, petalsOf } from './Rosette.js';
 
 const facts = (row: Pick<BoardSummary, 'run_count' | 'commit_count' | 'nexus_fresh_input_tokens' | 'nexus_cache_read_tokens'>): string => {
   const cached = nexusShare(row);
@@ -74,7 +76,7 @@ function Run({ run, seal, removable, onOpen, onRemove }: { run: BoardRun; seal: 
         <b>{run.title}</b>
         <span>{[plural(run.step_count, 'step'), ...(run.commit_count ? [plural(run.commit_count, 'commit')] : []), ...(cached ? [`${cached} cached`] : [])].join(' · ')}</span>
       </a>
-      {seal ? <span className={`rseal ${seal}`} role="status"><Shield mark={seal === 'unaltered' ? 'check' : seal === 'checking' ? 'none' : 'cross'} />{sealLabel[seal]}</span> : <span className="rdate">{day(run.added_at)}</span>}
+      {seal ? <span className={`rseal ${seal}`} role="status"><Mark size={18} petals={petalsOf(run.root_hash)} />{sealLabel[seal]}</span> : <span className="rdate">{day(run.added_at)}</span>}
       {removable && <button className="btn sm" onClick={() => onRemove(run)}>Remove</button>}
     </li>
   );
@@ -116,10 +118,10 @@ export function BoardPage({ detail, check, notify, onCopy, onOpen, onPublish, on
         <div><dt>Runs</dt><dd>{num(board.run_count)}</dd></div>
         <div><dt>Commits recorded</dt><dd>{num(board.commit_count)}</dd></div>
         <div><dt>Secrets &amp; paths scrubbed</dt><dd>{num(board.values_scrubbed)}</dd></div>
-        <div><dt>Fireworks Nexus cache share</dt><dd>{cached ?? '—'}</dd></div>
+        <div><dt>{NEXUS_SHARE_LABEL}</dt><dd>{cached ?? '—'}</dd></div>
       </dl>
       <div className="page-acts">
-        <button className="btn solid" disabled={running || !runs.length} onClick={() => void check.verify(runs, loadTrace)}><Shield mark="check" />{running ? 'Verifying…' : 'Verify All in Browser'}</button>
+        <button className="btn solid" disabled={running || !runs.length} onClick={() => void check.verify(runs, loadTrace)}>{running ? 'Verifying…' : 'Verify All in Browser'}</button>
         <button className="btn" onClick={onPublish}>Publish Run to Board</button>
         <span className="grow" />
         <button className="btn" disabled={!runs.length} onClick={() => exportAs('json')}>Export JSON</button>

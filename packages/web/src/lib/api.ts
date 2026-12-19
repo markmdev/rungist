@@ -1,7 +1,7 @@
 import { canonicalJson, isTraceId } from '@rungist/core';
 import type { RunGistBundle } from '@rungist/core';
 
-export interface Featured { id: string; title: string; summary: string; step_count: number; checkpoint_count: number; commit_count: number; fresh_input_tokens: number; cache_read_tokens: number; output_tokens: number }
+export interface Featured { id: string; title: string; summary: string; step_count: number; checkpoint_count: number; commit_count: number; fresh_input_tokens: number; cache_read_tokens: number; output_tokens: number; nexus_fresh_input_tokens?: number | null; nexus_cache_read_tokens?: number | null; primary_asset?: string | null }
 export interface Published { id: string; rootHash: string; manageToken?: string; board?: string }
 
 export async function listFeatured(): Promise<Featured[]> {
@@ -25,8 +25,9 @@ export function loadMarkdown(id: string): Promise<string | undefined> {
   playbooks.set(id, request);
   return request;
 }
-export async function loadAsset(sha256: string): Promise<Uint8Array | undefined> {
-  const res = await fetch(`/a/${sha256}`);
+// WHY: stills keep their content-addressed link, which every published run already uses; clips are served per run with byte ranges.
+export async function loadAsset(sha256: string, clipOf?: string): Promise<Uint8Array | undefined> {
+  const res = await fetch(clipOf ? `/t/${clipOf}/media/${sha256}` : `/a/${sha256}`);
   return res.ok ? new Uint8Array(await res.arrayBuffer()) : undefined;
 }
 export interface BoardTarget { slug: string; key: string }

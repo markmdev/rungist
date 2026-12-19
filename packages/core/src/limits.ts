@@ -4,6 +4,7 @@ export const MAX_STEPS = 400;
 export const MAX_TOOL_IO_BYTES = 4096;
 export const MAX_ASSETS = 24;
 export const MAX_ASSET_BYTES = 1_048_576;
+export const MAX_VIDEO_BYTES = 8_388_608;
 export const MAX_DIFF_BYTES = 12_000;
 export const MAX_GLOBAL_R2_BYTES = 5_000_000_000;
 export const MAX_BROWSER_SESSION_BYTES = 50_000_000;
@@ -15,7 +16,9 @@ export function truncateBytes(s: string, max: number): string {
   while ((bytes[max] & 0xc0) === 0x80) max--;
   return new TextDecoder().decode(bytes.subarray(0, max));
 }
-type Meta = Pick<Asset, 'mediaType' | 'width' | 'height'>;
+type Meta = Pick<Asset, 'mediaType' | 'width' | 'height' | 'durationMs'>;
+export const isVideo = (asset: Pick<Asset, 'mediaType'>): boolean => asset.mediaType === 'video/mp4';
+export const maxAssetBytes = (mediaType: Asset['mediaType']): number => mediaType === 'video/mp4' ? MAX_VIDEO_BYTES : MAX_ASSET_BYTES;
 export function detectImageMeta(b: Uint8Array): Meta | undefined {
   if (b.length < 12 || b.length > MAX_ASSET_BYTES) return;
   const text = new TextDecoder('latin1').decode(b);
@@ -67,3 +70,36 @@ export function detectImageMeta(b: Uint8Array): Meta | undefined {
     if (p === b.length && (image || frames)) return canvas ?? image;
   }
 }
+
+// WHY: an MP4 is a tree of length-prefixed boxes; the frame size lives in the video track header and the length in the movie header.
+export function detectVideoMeta(b: Uint8Array): Meta | undefined {
+  if (b.length < 32 || b.length > MAX_VIDEO_BYTES) return;
+  const view = new DataView(b.buffer, b.byteOffset, b.length);
+  const tag = (p: number) => String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
+  function* boxes(from: number, to: number): Generator<{ tag: string; start: number; end: number }> {
+    for (let p = from; p + 8 <= to;) {
+      const short = view.getUint32(p), wide = short === 1 && p + 16 <= to, size = wide ? Number(view.getBigUint64(p + 8)) : short === 0 ? to - p : short;
+      if (size < (wide ? 16 : 8) || p + size > to) return;
+      yield { tag: tag(p + 4), start: p + (wide ? 16 : 8), end: p + size };
+      p += size;
+    }
+  }
+  const top = [...boxes(0, b.length)];
+  if (top[0]?.tag !== 'ftyp' || top.at(-1)!.end !== b.length || !top.some(box => box.tag === 'mdat')) return;
+  const moov = top.find(box => box.tag === 'moov');
+  if (!moov) return;
+  let durationMs: number | undefined, width = 0, height = 0;
+  for (const box of boxes(moov.start, moov.end)) {
+    if (box.tag === 'mvhd' && box.end - box.start >= 32) {
+      const v1 = b[box.start] === 1, scale = view.getUint32(box.start + (v1 ? 20 : 12)), ticks = v1 ? Number(view.getBigUint64(box.start + 24)) : view.getUint32(box.start + 16);
+      if (scale > 0 && Number.isSafeInteger(ticks)) durationMs = Math.round(ticks / scale * 1000);
+    }
+    if (box.tag === 'trak' && !width) for (const inner of boxes(box.start, box.end)) {
+      if (inner.tag !== 'tkhd' || inner.end - inner.start < 84) continue;
+      const at = inner.end - 8;
+      width = view.getUint32(at) >>> 16; height = view.getUint32(at + 4) >>> 16;
+    }
+  }
+  if (width > 0 && height > 0 && durationMs !== undefined && durationMs > 0) return { mediaType: 'video/mp4', width, height, durationMs };
+}
+export const detectMediaMeta = (b: Uint8Array): Meta | undefined => detectImageMeta(b) ?? detectVideoMeta(b);

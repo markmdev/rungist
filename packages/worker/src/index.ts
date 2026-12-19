@@ -1,18 +1,19 @@
-import { canonicalJson, detectImageMeta, makeTraceId, MAX_ASSET_BYTES, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, measuredUsage, renderMarkdown, scanTraceForLeaks, sha256, traceFacts, validateBundle } from '@rungist/core';
+import { canonicalJson, detectMediaMeta, isVideo, makeTraceId, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, MAX_VIDEO_BYTES, maxAssetBytes, measuredUsage, renderMarkdown, scanTraceForLeaks, sha256, traceFacts, validateBundle } from '@rungist/core';
 import type { Asset, RunGistBundle } from '@rungist/core';
 import { attachStatement, BOARD_SLUG, boardApi, boardCard, boardMeta, factColumns, publishTarget, TRACE_COLUMNS } from './boards.js';
-import { admin, allowed, checkLength, decodeJson, equalHashes, fail, json, readBytes, RequestError, SAFE_HEADERS } from './http.js';
+import { admin, allowed, byteRange, checkLength, decodeJson, equalHashes, fail, json, readBytes, RequestError, SAFE_HEADERS } from './http.js';
 import { INSTALL_SCRIPT } from './install.js';
 import type { Env, ObjectMetadata } from './platform.js';
-import { renderBoardOgSvg, renderTraceBadgeSvg, renderTraceOgSvg, traceCardFromRow } from './share-card.js';
+import { renderBoardOgSvg, renderIconSvg, renderTraceBadgeSvg, renderTraceOgSvg, traceCardFromRow } from './share-card.js';
 import type { TraceCardRow } from './share-card.js';
 export type { Env } from './platform.js';
 
 const HASH = '[a-f0-9]{64}';
 const ID = '[a-z0-9]+(?:-[a-z0-9]+)*-[a-f0-9]{16}';
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://api.github.com; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self' https://api.github.com; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
 const readHeaders = (type: string) => ({ ...SAFE_HEADERS, 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'X-Robots-Tag': 'noindex' });
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MEDIA_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; sandbox" };
 const createOnly = () => new Headers({ 'If-None-Match': '*' });
 // WHY: an SVG opened directly is a document, so it gets its own locked-down policy; the short cache lets a deleted run's card expire.
 const svg = (method: string, body: string): Response => new Response(method === 'HEAD' ? null : body, { headers: { ...readHeaders('image/svg+xml; charset=utf-8'), 'Cache-Control': 'public, max-age=300', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
@@ -33,15 +34,16 @@ async function release(env: Env, key: string): Promise<void> {
   await env.DB.prepare('DELETE FROM storage_objects WHERE object_key = ?').bind(key).run();
 }
 function matchesAsset(asset: Asset, stored: ObjectMetadata): boolean {
-  return stored.size === asset.bytes && stored.httpMetadata?.contentType === asset.mediaType && stored.customMetadata?.sha256 === asset.sha256 && stored.customMetadata.width === String(asset.width) && stored.customMetadata.height === String(asset.height);
+  return stored.size === asset.bytes && stored.httpMetadata?.contentType === asset.mediaType && stored.customMetadata?.sha256 === asset.sha256 && stored.customMetadata.width === String(asset.width) && stored.customMetadata.height === String(asset.height) && stored.customMetadata.durationMs === (asset.durationMs === undefined ? undefined : String(asset.durationMs));
 }
 async function uploadAsset(request: Request, env: Env, hash: string): Promise<Response> {
-  checkLength(request, MAX_ASSET_BYTES);
+  checkLength(request, MAX_VIDEO_BYTES);
   const limited = await allowed(request, env, 'asset');
   if (limited) return limited;
-  const bytes = await readBytes(request, MAX_ASSET_BYTES);
-  const meta = detectImageMeta(bytes);
-  if (!meta) return fail(415, 'UNSUPPORTED_IMAGE');
+  const bytes = await readBytes(request, MAX_VIDEO_BYTES);
+  const meta = detectMediaMeta(bytes);
+  if (!meta) return fail(415, 'UNSUPPORTED_MEDIA');
+  if (bytes.length > maxAssetBytes(meta.mediaType)) return fail(413, 'TOO_LARGE');
   if (await sha256(bytes) !== hash) return fail(400, 'HASH_MISMATCH');
   const key = `assets/${hash}`;
   const asset: Asset = { ...meta, sha256: hash, bytes: bytes.length };
@@ -50,7 +52,7 @@ async function uploadAsset(request: Request, env: Env, hash: string): Promise<Re
     return matchesAsset(asset, existing) ? new Response(null, { status: 204 }) : fail(409, 'ASSET_CONFLICT');
   }
   await claim(env, key, bytes.length);
-  const written = await env.BUCKET.put(key, bytes, { onlyIf: createOnly(), httpMetadata: { contentType: meta.mediaType }, customMetadata: { sha256: hash, width: String(meta.width), height: String(meta.height) } });
+  const written = await env.BUCKET.put(key, bytes, { onlyIf: createOnly(), httpMetadata: { contentType: meta.mediaType }, customMetadata: { sha256: hash, width: String(meta.width), height: String(meta.height), ...(meta.durationMs === undefined ? {} : { durationMs: String(meta.durationMs) }) } });
   if (!written) return fail(409, 'ASSET_CONFLICT');
   return json(asset, 201);
 }
@@ -87,7 +89,7 @@ async function publish(request: Request, url: URL, env: Env): Promise<Response> 
     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${assetsPresent} RETURNING id`)
     .bind(id, rootHash, b.title, b.summary, canonicalJson(b.sessions), b.sessions.find(s => s.repo)?.repo?.url ?? null,
       b.steps.length, b.steps.filter(s => s.checkpoint || s.kind === 'checkpoint').length, b.steps.filter(s => s.commit).length, ...totals,
-      b.steps.findLast(s => s.checkpoint?.asset)?.checkpoint?.asset ?? b.assets[0]?.sha256 ?? null, listed, manageHash, new Date().toISOString(), ...factColumns(traceFacts(b)), ...assetKeys);
+      b.steps.findLast(s => s.checkpoint?.asset)?.checkpoint?.asset ?? b.assets.find(asset => !isVideo(asset))?.sha256 ?? null, listed, manageHash, new Date().toISOString(), ...factColumns(traceFacts(b)), ...assetKeys);
   const references = b.assets.map(({ sha256: hash }) => env.DB.prepare(`INSERT INTO trace_assets (trace_id, asset_sha256)
     SELECT ?, ? WHERE EXISTS (SELECT 1 FROM traces WHERE id = ? AND manage_token_hash = ?)`).bind(id, hash, id, manageHash));
   const results = await env.DB.batch([trace, ...references, ...(board ? [attachStatement(env, board, id)] : [])]);
@@ -126,6 +128,17 @@ async function deleteTrace(request: Request, env: Env, id: string): Promise<Resp
   }
   await release(env, key);
   return new Response(null, { status: 204, headers: SAFE_HEADERS });
+}
+async function media(request: Request, env: Env, id: string, hash: string): Promise<Response> {
+  const live = await env.DB.prepare('SELECT 1 AS found FROM traces WHERE id = ? AND deleted_at IS NULL').bind(id).first();
+  const owned = live && await env.DB.prepare('SELECT 1 AS found FROM trace_assets WHERE trace_id = ? AND asset_sha256 = ?').bind(id, hash).first();
+  const key = `assets/${hash}`, stored = owned ? await env.BUCKET.head(key) : null, type = stored?.httpMetadata?.contentType;
+  if (!stored || !type || !(imageTypes.has(type) || type === 'video/mp4')) return fail(404, 'NOT_FOUND');
+  const headers = { ...MEDIA_HEADERS, 'Content-Type': type, 'Accept-Ranges': 'bytes' }, range = byteRange(request.headers.get('Range'), stored.size);
+  if (range === 'unsatisfiable') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${stored.size}` } });
+  const part = range ?? { offset: 0, length: stored.size }, object = request.method === 'HEAD' ? undefined : await env.BUCKET.get(key, range ? { range } : undefined);
+  if (request.method !== 'HEAD' && !object) return fail(404, 'NOT_FOUND');
+  return new Response(object?.body ?? null, { status: range ? 206 : 200, headers: { ...headers, 'Content-Length': String(part.length), ...(range ? { 'Content-Range': `bytes ${part.offset}-${part.offset + part.length - 1}/${stored.size}` } : {}) } });
 }
 const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 function traceMeta(trace: TraceRow, url: URL): PageMeta {
@@ -175,10 +188,13 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (apiAsset) return method === 'PUT' ? uploadAsset(request, env, apiAsset[1]) : fail(405, 'METHOD_NOT_ALLOWED');
   const asset = path.match(new RegExp(`^/a/(${HASH})$`));
   if (asset && get) {
-    const obj = await env.BUCKET.get(`assets/${asset[1]}`), media = obj?.httpMetadata?.contentType;
-    if (!obj || !media || !imageTypes.has(media)) return fail(404, 'NOT_FOUND');
-    return new Response(method === 'HEAD' ? null : obj.body, { headers: { 'Content-Type': media, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; sandbox" } });
+    const obj = await env.BUCKET.get(`assets/${asset[1]}`), kind = obj?.httpMetadata?.contentType;
+    if (!obj || !kind || !imageTypes.has(kind)) return fail(404, 'NOT_FOUND');
+    return new Response(method === 'HEAD' ? null : obj.body, { headers: { ...MEDIA_HEADERS, 'Content-Type': kind } });
   }
+  const clip = get && path.match(new RegExp(`^/t/(${ID})/media/(${HASH})$`));
+  if (clip) return media(request, env, clip[1], clip[2]);
+  if (get && path === '/favicon.svg') return svg(method, renderIconSvg());
   const art = get && path.match(new RegExp(`^/t/(${ID})/(card|badge)\\.svg$`));
   if (art) {
     const row = await env.DB.prepare('SELECT title, root_hash, step_count, checkpoint_count, commit_count, fresh_input_tokens, cache_read_tokens, sessions_json FROM traces WHERE id = ? AND deleted_at IS NULL').bind(art[1]).first<TraceCardRow>();

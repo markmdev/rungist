@@ -51,16 +51,20 @@ While the agent works, record what the product looked like:
 
 ```sh
 rungist checkpoint 'Tests passed' --tests pass --test-summary 'Unit suite green' --image ./preview.png
+rungist checkpoint 'First cut' --image ./frame.png --video ./cut.mp4
 ```
+
+A checkpoint can carry a short MP4 (up to 8 MB) next to its still. The still is the poster and the link preview; the clip plays in the Time Machine and in the recipe.
 
 Other commands:
 
 | Command | What it does |
 | --- | --- |
 | `rungist publish --redact-literal '<value>'` | Also removes a value only you know is private. |
-| `rungist publish --public-prompt '<text>'` | Publishes one replacement prompt instead of the recorded prompts. The page marks it as edited by the publisher. |
+| `rungist publish --public-prompt '<text>'` | Publishes your replacement instead of a recorded prompt. Repeat it to replace prompts in order; recorded prompts beyond the last replacement are left out. The page marks each one as edited by the publisher. |
+| `rungist publish --keep-literal '<value>'` | Leaves one automatically hidden value in place, for an account name that is also an ordinary word in your code. |
 | `rungist publish --write-trailer` | Adds a `RunGist:` entry to the Git notes ref `refs/notes/rungist`, without rewriting a commit the bundle refers to. |
-| `rungist backfill --repo . --bundle run.json --screenshots '<commit-sha>:preview.png' --out updated.json` | Attaches screenshots to commits after the fact. They are labelled as rendered later. |
+| `rungist backfill --repo . --bundle run.json --screenshots '<commit-sha>:preview.png' --videos '<commit-sha>:cut.mp4' --out updated.json` | Attaches screenshots, and clips for commits that have one, after the fact. They are labelled as rendered later. Backfill reads the commits' diffs again, so repeat any `--redact-literal` and `--keep-literal` you published with. |
 | `rungist delete "$RUNGIST_ENDPOINT/t/<trace-id>" --token '<manage-token>'` | Takes a trace down. The management token is shown once at publish. |
 
 ### Proof Boards
@@ -97,7 +101,7 @@ Every published trace has five ways out:
 | **Badge** | `[![RunGist verified](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>/badge.svg)](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>)` ![RunGist badge: 19 steps, 4 commits, 96.1% cached](docs/images/badge.svg) |
 | **For agents** | `/t/<trace-id>.md` is the same run as Markdown: paste the link into any coding agent to repeat or review the work. `/t/<trace-id>.json` is the canonical bundle. |
 
-The card and the badge never state a number the run does not hold. The cache bar appears only when the session log recorded cache reads, and Fireworks Nexus is named only when every session in the run went through it.
+The card and the badge never state a number the run does not hold. The cache figure appears only when the session log recorded cache reads, and Fireworks Nexus is named only when every session in the run went through it. The seal on the card is drawn from the run's root hash: its curves are set by the first bytes and its ring of 256 ticks is the hash itself, one tick per bit, so two runs never share a seal.
 
 ## How Fireworks Nexus Auto powers this
 
@@ -151,7 +155,7 @@ npm link --workspace @rungist/cli
 | --- | --- |
 | `packages/core` | The bundle schema, the five session parsers, run comparison, workspace redaction and the leak scan, validation, the hash chain and the Markdown renderer. |
 | `packages/cli` | `checkpoint`, `publish`, `backfill`, `verify`, `pr-comment` and `delete`. |
-| `packages/worker` | The Cloudflare Worker: D1 for metadata, R2 for bundles and images, share cards and badges. |
+| `packages/worker` | The Cloudflare Worker: D1 for metadata, R2 for bundles, images and clips, share cards and badges. |
 | `packages/web` | The viewer (React and Vite). `npm run build` writes it into `packages/worker/public`, which the Worker serves. |
 
 For interface work, run the Worker with `npx wrangler dev --ip 127.0.0.1` in `packages/worker` and `npm run dev --workspace @rungist/web`. Set `RUNGIST_DEV_WORKER` if the Worker is not on `http://127.0.0.1:8787`.

@@ -16,6 +16,7 @@ export function resultOf(call: ToolCall): string {
   return last.length > 44 ? `${last.slice(0, 43)}…` : last;
 }
 export const assetUrl = (sha256: string): string => `/a/${sha256}`;
+export const clipUrl = (id: string, sha256: string): string => `/t/${id}/media/${sha256}`;
 export const safeRepoUrl = (url: string | undefined): string | undefined => isSafeRepoUrl(url) ? url : undefined;
 
 export function promptOwner(steps: readonly RunStep[], index: number): number {

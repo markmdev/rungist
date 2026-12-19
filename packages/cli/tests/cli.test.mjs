@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
@@ -12,6 +12,7 @@ import { canonicalJson, makeTraceId, renderMarkdown, sha256 } from '@rungist/cor
 const run = promisify(execFile);
 const bin = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
 const png = fileURLToPath(new URL('../../core/tests/fixtures/tiny.png', import.meta.url));
+const mp4 = fileURLToPath(new URL('../../core/tests/fixtures/tiny.mp4', import.meta.url));
 const invoke = (repo, ...args) => run(process.execPath, [bin, ...args], { cwd: repo });
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 const jsonl = (path, rows) => writeFile(path, rows.map(x => JSON.stringify(x)).join('\n'));
@@ -287,4 +288,44 @@ await test('publish reads an Aider history and a Gemini session, and refuses a f
   const notes = join(repo, 'notes.txt');
   await writeFile(notes, 'just some notes\n');
   await assert.rejects(invoke(repo, 'publish', notes, '--dry-run'), error => /notes\.txt is not a session this build can read/.test(error.stderr) && !/at .*\.js/.test(error.stderr));
+});
+
+await test('a clip checkpoint travels with its poster, prompts are replaced in order, and a reviewed account name can stay', async t => {
+  const { repo, code, claude, sha } = await setup(t);
+  const out = join(repo, 'film.json'), still = await sha256(await readFile(png)), clip = await sha256(await readFile(mp4));
+  await assert.rejects(invoke(repo, 'checkpoint', 'Cut', '--video', mp4), error => error.code === 1 && /needs --image/.test(error.stderr));
+  await assert.rejects(invoke(repo, 'checkpoint', 'Cut', '--image', png, '--video', png), { code: 1 });
+  await invoke(repo, 'checkpoint', 'First cut', '--image', png, '--video', mp4);
+  const publish = (...extra) => invoke(repo, 'publish', claude, code, '--title', 'Film', '--dry-run', '--out', out, ...extra);
+  await assert.rejects(publish('--public-prompt', 'One', '--public-prompt', 'Two', '--public-prompt', 'Three'), error => error.code === 1 && /Only 2 prompts/.test(error.stderr));
+  assert.match((await publish('--public-prompt', 'First public', '--public-prompt', 'Second public')).stdout, /2 assets/);
+  const b = JSON.parse(await readFile(out, 'utf8'));
+  assert.deepEqual(b.steps.filter(s => s.prompt).map(s => [s.prompt, s.promptEdited]), [['First public', true], ['Second public', true]]);
+  assert.deepEqual([b.steps.at(-1).checkpoint.asset, b.steps.at(-1).checkpoint.video], [still, clip]);
+  assert.deepEqual(b.assets.find(a => a.sha256 === clip), { sha256: clip, mediaType: 'video/mp4', bytes: (await readFile(mp4)).length, width: 64, height: 36, durationMs: 1000 });
+  assert.equal(b.assets.find(a => a.sha256 === still).durationMs, undefined);
+  assert.match((await invoke(repo, 'verify', out)).stdout, /Verified/);
+
+  const plain = join(repo, 'plain.json'), filled = join(repo, 'filled.json');
+  await rm(join(repo, '.rungist'), { recursive: true, force: true });
+  await invoke(repo, 'publish', code, '--title', 'Plain', '--dry-run', '--out', plain);
+  await assert.rejects(invoke(repo, 'backfill', '--repo', repo, '--bundle', plain, '--videos', `${sha}:${mp4}`, '--out', filled), error => error.code === 1 && /already has a screenshot/.test(error.stderr));
+  await invoke(repo, 'backfill', '--repo', repo, '--bundle', plain, '--screenshots', `${sha}:${png}`, '--videos', `${sha}:${mp4}`, '--out', filled);
+  const f = JSON.parse(await readFile(filled, 'utf8')), cut = f.steps.find(s => s.commit?.sha === sha).checkpoint;
+  assert.deepEqual([cut.capturedBy, cut.asset, cut.video], ['backfill', still, clip]);
+  assert.deepEqual(f.assets.map(a => a.mediaType).sort(), ['image/png', 'video/mp4']);
+  assert.match(f.steps.find(s => s.commit?.sha === sha).changes.files[0].diff, /-before\n\+after/);
+  await invoke(repo, 'verify', filled);
+  await invoke(repo, 'backfill', '--repo', repo, '--bundle', plain, '--screenshots', `${sha}:${png}`, '--redact-literal', 'after', '--out', filled);
+  assert.match(JSON.parse(await readFile(filled, 'utf8')).steps.find(s => s.commit?.sha === sha).changes.files[0].diff, /-before\n\+\[REDACTED\]/);
+
+  const name = userInfo().username, said = join(repo, 'said.jsonl'), kept = join(repo, 'kept.json');
+  const row = (n, type, payload) => ({ timestamp: `2025-12-01T12:01:0${n}Z`, type, payload });
+  await jsonl(said, [row(0, 'session_meta', { cwd: repo, provider: 'fireworks' }), row(1, 'turn_context', { model: 'nexus-auto' }), row(2, 'response_item', { type: 'message', role: 'user', content: `Please ${name} the frame` })]);
+  await invoke(repo, 'publish', said, '--title', 'Said', '--dry-run', '--out', kept);
+  assert.equal(JSON.parse(await readFile(kept, 'utf8')).steps[0].prompt, 'Please [REDACTED] the frame');
+  await invoke(repo, 'publish', said, '--title', 'Said', '--dry-run', '--out', kept, '--keep-literal', name);
+  assert.equal(JSON.parse(await readFile(kept, 'utf8')).steps[0].prompt, `Please ${name} the frame`);
+  await invoke(repo, 'publish', said, '--title', 'Said', '--dry-run', '--out', kept, '--keep-literal', name, '--redact-literal', name);
+  assert.equal(JSON.parse(await readFile(kept, 'utf8')).steps[0].prompt, 'Please [REDACTED] the frame');
 });

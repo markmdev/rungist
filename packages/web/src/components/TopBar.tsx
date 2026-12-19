@@ -4,7 +4,8 @@ import { plural, sLabel } from '../lib/format.js';
 import type { Proof } from '../lib/proof.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
 import { Fit } from './Fit.js';
-import { Chevron, Dots, Logo, Share, Shield, Upload } from './icons.js';
+import { Chevron, Dots, Share, Upload } from './icons.js';
+import { Mark, petalsOf } from './Rosette.js';
 
 interface Current { id: string | undefined; title: string; local: boolean }
 interface Props {
@@ -25,7 +26,7 @@ export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen,
   const act = (run: () => void) => () => { setMore(false); run(); };
   return (
     <header className="bar">
-      <a className="brand" href="/" aria-label="RunGist home" onClick={e => { e.preventDefault(); onHome(); }}><Logo /><b>RunGist</b></a>
+      <a className="brand" href="/" aria-label="RunGist home" onClick={e => { e.preventDefault(); onHome(); }}><Mark size={24} /><b>RunGist</b></a>
       <nav className="crumb" aria-label="Location">
         {current && <><span className="sep">/</span><button className="switch" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Fit text={current.title} /><Chevron /></button></>}
         {crumbs.map((crumb, i) => <span className="here" key={i}><span className="sep">/</span><span className={i === crumbs.length - 1 ? 'last' : ''}>{crumb}</span></span>)}
@@ -47,7 +48,7 @@ export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen,
         <a className="navlink wide" href="/boards" aria-current={at === 'boards' ? 'page' : undefined} onClick={e => { e.preventDefault(); onBoards(); }}>Boards</a>
         <button className="btn wide" onClick={onImport}><Upload />Import</button>
         {onShare && <button className="btn wide sharebtn" aria-haspopup="dialog" onClick={onShare}><Share />Share</button>}
-        {current && <button className={`seal ${seal.cls}`} title="Open the receipt and recompute the SHA-256 chain in this browser" onClick={onSeal}><Shield mark={seal.mark} /><span className="lbl">{seal.label}</span></button>}
+        {current && <button className={`seal ${seal.cls}`} title="Open the receipt and recompute the SHA-256 chain in this browser" onClick={onSeal}><Mark size={22} petals={petalsOf(proof?.chain?.root)} /><span className="lbl">{seal.label}</span></button>}
         <button className="more" aria-label="More actions" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore(!more)}><Dots /></button>
         {more && (
           <div className="actmenu" role="menu">
