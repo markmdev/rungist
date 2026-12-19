@@ -98,8 +98,7 @@ Scrubbing happens on the publisher's machine, in the CLI or inside the browser t
 | Private keys, bearer tokens, vendor API tokens (`sk-`, `fw_`, `ghp_`, `xox…` and others), AWS keys, Google keys, JWTs, `SECRET=`-style assignments | Replaced with `[REDACTED]` |
 | Email addresses | Replaced with `[REDACTED]` |
 | Paths inside the repository | Rewritten relative to the repository root |
-| Home-directory prefixes | Collapsed to `~/` |
-| Paths outside the workspace | Replaced with `[OUTSIDE_WORKSPACE]` |
+| Paths outside the workspace, home-directory paths included | Replaced with `[OUTSIDE_WORKSPACE]` |
 | A tool call that names a path outside the workspace | Withheld whole: input replaced with a notice, output dropped |
 | Values the publisher lists | Replaced with `[REDACTED]` |
 
