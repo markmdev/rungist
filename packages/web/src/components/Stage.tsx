@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { RunGistBundle, RunStep } from '@rungist/core';
 import { clipWords, dur, num, plural, sLabel, share, short } from '../lib/format.js';
-import { agentName, assetUrl, clipUrl, commandOf, failed, inputTokens, priorShot, promptOwner, measuredUsage, recovered, resultOf, runMs, safeRepoUrl, stepMs, unreportedUsage } from '../lib/model.js';
+import { agentName, assetUrl, clipUrl, commandOf, failed, inputTokens, priorShot, promptForStep, measuredUsage, recovered, resultOf, runMs, safeRepoUrl, stepMs, unreportedUsage } from '../lib/model.js';
 import type { ReelCall } from '../lib/model.js';
 import type { Player, Snapshot } from '../lib/player.js';
 import { scrollIntoBox } from '../lib/scroll.js';
@@ -19,10 +19,15 @@ const capturedBy = { agent: 'captured by the agent', 'rungist-checkpoint': 'rung
 
 function Prompt({ bundle, step, nexus, onTelemetry }: { bundle: RunGistBundle; step: number; nexus: string | undefined; onTelemetry: () => void }) {
   const [open, setOpen] = useState(false);
-  const owner = promptOwner(bundle.steps, step), total = bundle.steps.filter(s => s.prompt?.trim()).length;
+  const found = promptForStep(bundle.steps, step), total = bundle.steps.filter(s => s.prompt?.trim()).length;
   const chip = nexus && <button className="nx-chip" title="Open telemetry for this run’s Fireworks Nexus sessions" onClick={onTelemetry}>{nexus}</button>;
-  if (owner < 0) return <div className="prompt"><div className="eyebrow"><span>Prompt</span>{chip}</div><p className="none">No prompt is recorded before this step.</p></div>;
-  const source = bundle.steps[owner], text = source.prompt ?? '', nth = bundle.steps.slice(0, owner + 1).filter(s => s.prompt?.trim()).length;
+  if (found.kind !== 'own') {
+    const note = found.kind === 'unpublished'
+      ? (found.newSession ? 'A new session starts here. The publisher did not publish its prompt.' : 'The publisher did not publish this prompt.')
+      : (found.newSession ? 'A new session starts here. No prompt was recorded for this session.' : 'No prompt is recorded before this step.');
+    return <div className="prompt"><div className="eyebrow"><span>Prompt</span>{chip}</div><p className="none">{note}</p></div>;
+  }
+  const owner = found.step, source = bundle.steps[owner], text = source.prompt ?? '', nth = bundle.steps.slice(0, owner + 1).filter(s => s.prompt?.trim()).length;
   const first = text.split('\n').find(line => line.trim()) ?? '';
   return (
     <div className={`prompt ${open ? 'open' : ''}`}>

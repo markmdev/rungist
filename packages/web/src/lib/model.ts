@@ -18,10 +18,25 @@ export function resultOf(call: ToolCall): string {
 export { clipPath as clipUrl, stillPath as assetUrl } from '@rungist/core';
 export const safeRepoUrl = (url: string | undefined): string | undefined => isSafeRepoUrl(url) ? url : undefined;
 
+export type StepPrompt =
+  | { kind: 'own'; step: number }
+  | { kind: 'unpublished'; newSession: boolean }
+  | { kind: 'none'; newSession: boolean };
 export const startsPrompt = (steps: readonly RunStep[], i: number): boolean => i === 0 || steps[i].kind === 'prompt' || steps[i].prompt !== undefined || steps[i].session !== steps[i - 1].session;
+export function promptForStep(steps: readonly RunStep[], index: number): StepPrompt {
+  for (let i = index; i >= 0; i--) {
+    if (!startsPrompt(steps, i)) continue;
+    if (steps[i].prompt?.trim()) return { kind: 'own', step: i };
+    const newSession = i > 0 && steps[i].session !== steps[i - 1].session;
+    return steps[i].kind === 'prompt' || steps[i].prompt !== undefined
+      ? { kind: 'unpublished', newSession }
+      : { kind: 'none', newSession };
+  }
+  return { kind: 'none', newSession: false };
+}
 export function promptOwner(steps: readonly RunStep[], index: number): number {
-  for (let i = index; i >= 0; i--) if (startsPrompt(steps, i)) return steps[i].prompt?.trim() ? i : -1;
-  return -1;
+  const found = promptForStep(steps, index);
+  return found.kind === 'own' ? found.step : -1;
 }
 export function priorShot(steps: readonly RunStep[], index: number): number {
   for (let i = index - 1; i >= 0; i--) if (steps[i].checkpoint?.asset) return i;
