@@ -1,6 +1,6 @@
 # Architecture
 
-RunGist has one idea at its centre: a coding-agent session becomes a **bundle**, a single canonical JSON document whose steps are chained with SHA-256. Everything else exists to make a bundle safely, store it cheaply, and let a stranger check it without trusting the server.
+HowICooked has one idea at its centre: a coding-agent session becomes a **bundle**, a single canonical JSON document whose steps are chained with SHA-256. Everything else exists to make a bundle safely, store it cheaply, and let a stranger check it without trusting the server.
 
 ## The system
 

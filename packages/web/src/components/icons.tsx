@@ -7,7 +7,7 @@ export const Chevron = () => icon(12, <path d="M3 4.5 6 7.5 9 4.5" {...stroke} /
 export const Caret = () => icon(14, <path d="M3.5 5.5 7 9l3.5-3.5" {...stroke} />);
 export const Upload = ({ size = 14 }: { size?: number }) => size === 14
   ? icon(14, <path d="M7 9.5V2m0 0L4 5m3-3 3 3M2 9.5v1.5A1 1 0 0 0 3 12h8a1 1 0 0 0 1-1V9.5" {...stroke} strokeWidth={1.4} />)
-  : icon(26, <path d="M13 17V5m0 0L8.5 9.5M13 5l4.5 4.5M4 17v2.5A1.5 1.5 0 0 0 5.5 21h15a1.5 1.5 0 0 0 1.5-1.5V17" stroke="#A3A3AD" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />);
+  : icon(26, <path d="M13 17V5m0 0L8.5 9.5M13 5l4.5 4.5M4 17v2.5A1.5 1.5 0 0 0 5.5 21h15a1.5 1.5 0 0 0 1.5-1.5V17" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />);
 export const Copy = () => icon(14, <><rect x="4.5" y="4.5" width="7.5" height="7.5" rx="1.6" stroke="currentColor" strokeWidth="1.4" /><path d="M9.5 4.5V3.4A1.4 1.4 0 0 0 8.1 2H3.4A1.4 1.4 0 0 0 2 3.4v4.7a1.4 1.4 0 0 0 1.4 1.4h1.1" stroke="currentColor" strokeWidth="1.4" /></>);
 export const Chain = () => icon(14, <path d="M6 8a2.6 2.6 0 0 0 3.7 0l2-2A2.6 2.6 0 0 0 8 2.3l-.7.7M8 6a2.6 2.6 0 0 0-3.7 0l-2 2A2.6 2.6 0 0 0 6 11.7l.7-.7" {...stroke} strokeWidth={1.4} />);
 export const Dots = () => icon(14, <><circle cx="2.5" cy="7" r="1.3" /><circle cx="7" cy="7" r="1.3" /><circle cx="11.5" cy="7" r="1.3" /></>, 'currentColor');

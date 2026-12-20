@@ -12,7 +12,7 @@ import { makeBundle, publisherLiterals, readBundle, seal, writeBundle } from './
 
 const str = { type: 'string' } as const;
 const bool = { type: 'boolean' } as const;
-const usage = `Usage: rungist <checkpoint|publish|backfill|verify|pr-comment|delete>
+const usage = `Usage: howicooked <checkpoint|publish|backfill|verify|pr-comment|delete>   (rungist is the same command)
   checkpoint <caption...> [--image path] [--video clip.mp4] [--tests pass|fail] [--test-summary text] [--repo dir]
   publish [session ...] [--repo dir] [--title text] [--summary text] [--playbook file]
           [--endpoint url] [--dry-run] [--out file] [--redact-literal value]... [--keep-literal value]... [--public-prompt text]... [--write-trailer]

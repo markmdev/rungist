@@ -11,7 +11,7 @@ import type { BindParams, Statement as SqlStatement } from 'sql.js';
 export const SQL = await initSqlJs();
 export const migration = await readFile(new URL('../../migrations/0001_init.sql', import.meta.url), 'utf8');
 export const boardsMigration = await readFile(new URL('../../migrations/0003_boards.sql', import.meta.url), 'utf8');
-export const SHELL = '<!doctype html>\n<html lang="en">\n<head>\n<title>RunGist</title>\n<!-- RUNGIST_METADATA -->\n</head>\n<body>\n<noscript><!-- RUNGIST_TRACE_LINKS --></noscript>\n</body>\n</html>\n';
+export const SHELL = '<!doctype html>\n<html lang="en">\n<head>\n<title>HowICooked</title>\n<!-- RUNGIST_METADATA -->\n</head>\n<body>\n<noscript><!-- RUNGIST_TRACE_LINKS --></noscript>\n</body>\n</html>\n';
 type D1 = Env['DB'];
 type Metadata = NonNullable<Awaited<ReturnType<Env['BUCKET']['head']>>>;
 type Assets = Env['ASSETS']['fetch'];

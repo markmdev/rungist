@@ -202,6 +202,7 @@ await test('rate limiting returns 429 before validation; health and installer ro
   const installer = await call('/install.sh');
   assert.equal(installer.status, 200);
   const script = await installer.text(); assert.ok(script.startsWith('#!/bin/sh\n')); assert.match(script, /github:markmdev\/rungist/);
+  for (const name of ['rungist', 'howicooked']) assert.ok(script.includes(`ln -s "$target/packages/cli/dist/bin.js" "$bin/${name}"`));
   assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0);
   assert.equal(writes.length, 0);
   const headers = { 'CF-Connecting-IP': '192.0.2.10' };
@@ -276,7 +277,7 @@ await test('board creation validates input, stores only the key hash and never l
   const markup = await page.text();
   assert.equal(page.status, 200); assert.equal(page.headers.get('X-Robots-Tag'), 'noindex');
   assert.match(page.headers.get('Content-Security-Policy') ?? '', /default-src 'none'; script-src 'self'; style-src 'self'/);
-  assert.match(markup, /<title>Platform Team &lt;b&gt; · RunGist proof board<\/title>/);
+  assert.match(markup, /<title>Platform Team &lt;b&gt; · HowICooked proof board<\/title>/);
   assert.match(markup, /og:description" content="Agent PRs for &quot;review&quot; &amp; audit"/);
   assert.equal((await call('/b/no-such-board')).status, 404);
   assert.match((await call('/b/no-such-board')).headers.get('Content-Type') ?? '', /^text\/html/);
@@ -462,7 +463,7 @@ await test('a run serves its receipt card and badge, a board serves its card, an
   await put(call, meta.sha256, png);
   const run = await bundle({ title: 'Card <run> & "quotes"', sessions: [{ agent: 'codex', requestedModel: 'nexus/auto', provider: 'fireworks-ai', startedAt: at, endedAt: at, rawSha256: 'b'.repeat(64), usage: { calls: 3, freshInputTokens: 100, cacheReadTokens: 900, outputTokens: 20, reasoningTokens: 0 } }] }, meta);
   const published = await (await post(call, run)).json();
-  for (const [name, facts] of [['card', ['HOW IT WAS BUILT', '>90.0%<', '>NEXUS CACHE READS<', `>${published.rootHash.slice(0, 16)}<`, '<path id="seal-a" d="', 'rungist.example.test']], ['badge', ['RunGist verified: Fireworks Nexus · 2 steps · 90.0% cached', `sha256:${published.rootHash.slice(0, 16)}</title>`]]] as const) {
+  for (const [name, facts] of [['card', ['HOW IT WAS BUILT', '>90.0%<', '>NEXUS CACHE READS<', `>${published.rootHash.slice(0, 16)}<`, '<path id="seal-a" d="', 'rungist.example.test']], ['badge', ['HowICooked verified: Fireworks Nexus · 2 steps · 90.0% cached', `sha256:${published.rootHash.slice(0, 16)}</title>`]]] as const) {
     const res = await call(`/t/${published.id}/${name}.svg`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('Content-Type'), 'image/svg+xml; charset=utf-8');

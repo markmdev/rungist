@@ -11,7 +11,7 @@ import { useDocumentEvent } from './shared-hooks/useDocumentEvent.js';
 import { AgentCard } from './components/AgentCard.js';
 import { Ambient } from './components/Ambient.js';
 import { copyText } from './components/CopyButton.js';
-import { Flagships } from './components/Flagships.js';
+import { Flagships, Gallery } from './components/Flagships.js';
 import { Drawer } from './components/Drawer.js';
 import type { Tab } from './components/Drawer.js';
 import { Check } from './components/icons.js';
@@ -30,7 +30,7 @@ function Studio({ trace, check, featured, player, copy, notify, onOpen, onHome, 
   const proof = useMemo<Proof>(() => ({ ...state, recompute: check.recompute, tamper: check.tamper, undo: check.undo, checkGithub: check.checkGithub }), [state, check]);
   const bundle = proof.bundle, local = trace.id === undefined;
   const now = useSyncExternalStore(player.subscribe, player.snapshot);
-  const [tab, setTab] = useState<Tab>(), [compare, setCompare] = useState(false), [card, setCard] = useState(false), [kit, setKit] = useState(false), [reading, setReading] = useState(false);
+  const [tab, setTab] = useState<Tab>(), [compare, setCompare] = useState(false), [card, setCard] = useState(false), [kit, setKit] = useState(false), [view, setView] = useState<'timeline' | 'recipe' | 'gallery'>('timeline');
   const [token] = useState(() => trace.id ? manageTokens.get(trace.id) : undefined), [shown, setShown] = useState(false), [deleting, setDeleting] = useState(false);
   const strip = useMemo(() => reel(bundle), [bundle]);
   const nexus = useMemo(() => {
@@ -41,10 +41,10 @@ function Studio({ trace, check, featured, player, copy, notify, onOpen, onHome, 
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape' && !(e.target instanceof Element && e.target.closest('.scrim'))) { setTab(undefined); return; }
     // WHY: in the recipe, Space and the arrow keys belong to the page, so they scroll the story.
-    if (reading || (e.target instanceof Element && e.target.closest('input,textarea,select,[role=dialog],[role=slider].divider'))) return;
+    if (view !== 'timeline' || (e.target instanceof Element && e.target.closest('input,textarea,select,[role=dialog],[role=slider].divider'))) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); player.pause(); player.nudge(e.key === 'ArrowRight' ? 1 : -1); }
     else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) { e.preventDefault(); player.toggle(); }
-  }, [player, reading]));
+  }, [player, view]));
   const step = Math.min(now.step, bundle.steps.length - 1), safe = { ...now, step };
   const copyAgent = () => { void (trace.id && proof.tampered === undefined ? loadMarkdown(trace.id) : Promise.resolve(undefined)).then(text => copy(text ?? renderMarkdown(bundle), 'Playbook copied for your agent')); };
   const remove = async () => {
@@ -71,17 +71,20 @@ function Studio({ trace, check, featured, player, copy, notify, onOpen, onHome, 
     </div>
   ) : undefined;
   const github = proof.github && proof.github !== 'running' && proof.github.total > 0 ? { verified: proof.github.verified, total: proof.github.total } : undefined;
-  const show = (recipe: boolean) => { setReading(recipe); window.scrollTo(0, 0); };
-  const timeline = (index: number) => { show(false); player.pause(); player.goto(index); };
+  const show = (next: typeof view) => { setView(next); window.scrollTo(0, 0); };
+  const timeline = (index: number) => { show('timeline'); player.pause(); player.goto(index); };
+  const listed = !!trace.id && featured.length > 1 && featured.some(f => f.id === trace.id);
   return <>
     <TopBar current={{ id: trace.id, title: bundle.title, local }} proof={proof} featured={featured} onOpen={onOpen} onHome={onHome} onBoards={onBoards} onImport={onImport} onShare={() => setKit(true)} onSeal={() => { setTab('proof'); proof.recompute(); }} />
     {banner}
-    {trace.id && featured.length > 1 && featured.slice(0, 3).some(f => f.id === trace.id) && <Flagships featured={featured} current={trace.id} onOpen={onOpen} />}
+    {listed && <Flagships featured={featured} current={trace.id!} onOpen={onOpen} onImport={onImport} onBoards={onBoards} onGallery={() => show('gallery')} />}
     <div className="views" role="group" aria-label="View">
-      <button aria-pressed={!reading} onClick={() => show(false)}>Time Machine</button>
-      <button aria-pressed={reading} onClick={() => show(true)}>Read Recipe</button>
+      <button aria-pressed={view === 'timeline'} onClick={() => show('timeline')}>Time Machine</button>
+      <button aria-pressed={view === 'recipe'} onClick={() => show('recipe')}>Read Recipe</button>
+      {listed && <button aria-pressed={view === 'gallery'} onClick={() => show('gallery')}>Gallery</button>}
     </div>
-    {reading
+    {view === 'gallery' ? <Gallery featured={featured} current={trace.id} onOpen={id => id === trace.id ? show('timeline') : onOpen(id)} />
+      : view === 'recipe'
       ? <RecipeView bundle={bundle} id={trace.id} onSelectStep={timeline} onOpenCompare={index => { timeline(index); setCompare(true); }} {...(trace.id ? { onOpenShare: () => setKit(true) } : {})} />
       : <Stage bundle={bundle} id={trace.id} calls={strip.calls} player={player} now={safe} compare={compare} onCompare={setCompare} nexus={nexus} onInspect={() => setTab('changed')} onTelemetry={() => setTab('telemetry')} />}
     {tab && <Drawer proof={proof} id={trace.id} local={local} index={step} call={safe.call} tab={tab} onTab={setTab} onStep={i => { player.pause(); player.goto(i); }} onClose={() => setTab(undefined)} onCopy={copy} />}
@@ -114,7 +117,7 @@ export function App({ router }: { router: Router }) {
     {view.kind === 'loading' && <>{bar()}<div className="skel" role="status">Loading…</div></>}
     {view.kind === 'empty' && <>{bar()}<div className="blank"><div className="blank-in">
       <h1>No featured runs here yet</h1>
-      <p>RunGist turns a coding-agent session into a replayable, redacted, tamper-evident build receipt. Drop a session to see yours, or hand the prompt below to your agent.</p>
+      <p>HowICooked turns a coding-agent session into a replayable, redacted, tamper-evident build receipt. Drop a session to see yours, or hand the prompt below to your agent.</p>
       <Drop onSession={local => { setSession(local); setImporting({ open: true }); }} />
       <AgentCard startOpen onCopy={copy} />
     </div></div></>}

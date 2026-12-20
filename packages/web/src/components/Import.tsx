@@ -18,7 +18,7 @@ const megabytes = (bytes: number): string => `${(bytes / 1e6).toFixed(bytes < 1e
 const parseErrors: Record<string, string> = {
   BUNDLE_TOO_LARGE: 'After scrubbing, this run is still over the 1.5 MB publish limit. Use the CLI in your repo: it trims tool output per call and can split sessions.',
   SECRET_DETECTED: 'Something shaped like a key survived scrubbing. Add it under “Also remove” below.',
-  INVALID_SCHEMA: 'This file parsed, but the result is not a valid RunGist bundle.',
+  INVALID_SCHEMA: 'This file parsed, but the result is not a valid HowICooked bundle.',
   UNSCRUBBED_CONTENT: 'Something private-looking survived scrubbing, so this run cannot be published yet. Add the value under “Also remove” below.',
 };
 

@@ -303,7 +303,7 @@ await test('pr-comment renders a receipt for a file or a live URL, matches a pul
   await invoke(repo, 'publish', code, '--title', 'Receipt run', '--dry-run', '--out', file);
   const stored = await readFile(file, 'utf8'), id = makeTraceId('Receipt run', await sha256(stored));
   const local = await invoke(repo, 'pr-comment', file);
-  assert.ok(local.stdout.startsWith('<!-- rungist-receipt -->\n### RunGist receipt · Unaltered\n'));
+  assert.ok(local.stdout.startsWith('<!-- rungist-receipt -->\n### HowICooked receipt · Unaltered\n'));
   assert.match(local.stdout, /\| Commits \| 1 recorded \|/); assert.match(local.stdout, new RegExp(`\\| 2 \\| \`${sha.slice(0, 7)}\` \\| improve app \\|`));
   assert.match(local.stdout, /outside-workspace outputs withheld/); assert.doesNotMatch(local.stdout, /Replay Agent Run|river signal|publisher@example\.test/);
   const linked = await invoke(repo, 'pr-comment', file, '--url', `https://rungist.example.test/t/${id}`, '--out', out);
@@ -436,11 +436,27 @@ await test('verify and pr-comment recompute a published run whose checkpoints ar
   assert.match(verified.stdout, /^Verified 6 steps\nrootHash: [a-f0-9]{64}\n$/);
   assert.match((await invoke(repo, 'verify', `${url}.json`)).stdout, /^Verified 6 steps\n/);
   const receipt = await invoke(repo, 'pr-comment', url);
-  assert.ok(receipt.stdout.startsWith('<!-- rungist-receipt -->\n### RunGist receipt · Unaltered\n'));
+  assert.ok(receipt.stdout.startsWith('<!-- rungist-receipt -->\n### HowICooked receipt · Unaltered\n'));
   assert.ok(receipt.stdout.includes(`**[Replay Agent Run](${url})**`));
   assert.match(receipt.stdout, /and the root matches the link/);
 
   const film = [...objects.entries()].find(([, object]) => object.httpMetadata.contentType === 'video/mp4');
   objects.set(film[0], { ...film[1], bytes: film[1].bytes.map((byte, i) => i === film[1].bytes.length - 1 ? byte ^ 1 : byte) });
   for (const command of ['verify', 'pr-comment']) await assert.rejects(invoke(repo, command, url), { code: 1, stdout: '', stderr: /Remote bundle verification failed: INVALID_ASSET/ });
+});
+
+await test('the package installs the same command as howicooked and rungist, and publish runs under both names', async t => {
+  const { repo, code } = await setup(t);
+  const { bin: names } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.deepEqual(names, { rungist: './dist/bin.js', howicooked: './dist/bin.js' });
+  const bundles = [];
+  for (const name of Object.keys(names)) {
+    const link = join(repo, '..', name), out = join(repo, '..', `${name}.json`);
+    await symlink(bin, link);
+    const result = await run(process.execPath, [link, 'publish', code, '--title', 'Same command', '--dry-run', '--out', out], { cwd: repo });
+    assert.match(result.stdout, /Dry run/);
+    bundles.push(await readFile(out, 'utf8'));
+  }
+  assert.equal(bundles[0], bundles[1]);
+  assert.match((await run(process.execPath, [join(repo, '..', 'howicooked'), '--help'])).stdout, /^Usage: howicooked </);
 });

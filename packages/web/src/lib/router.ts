@@ -112,7 +112,7 @@ export class Router {
       this.player.load(steps.map(units), Math.min(stepFromUrl(location.search, location.hash) ?? openingStep(steps), steps.length - 1));
       this.linked = this.player.snapshot().step;
     }
-    document.title = view.kind === 'trace' ? `${view.trace.bundle.title} · RunGist` : view.kind === 'board' ? `${view.detail.board.name} · RunGist` : view.kind === 'boards' ? 'Boards · RunGist' : 'RunGist';
+    document.title = view.kind === 'trace' ? `${view.trace.bundle.title} · HowICooked` : view.kind === 'board' ? `${view.detail.board.name} · HowICooked` : view.kind === 'boards' ? 'Boards · HowICooked' : 'HowICooked: AI demos look fake. Show the recipe.';
     if (!inPlace) window.scrollTo(0, 0);
     this.set({ view });
   }

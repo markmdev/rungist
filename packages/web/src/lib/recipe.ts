@@ -1,13 +1,13 @@
 import { traceFacts } from '@rungist/core';
 import type { RunGistBundle, RunStep, ToolCall } from '@rungist/core';
 import { clipWords, plural } from './format.js';
-import { agentName, cachedShare, commandOf, failed, priorShot, safeRepoUrl, startsPrompt } from './model.js';
+import { agentName, cachedShare, commandOf, failed, priorShot, promptForStep, safeRepoUrl, startsPrompt } from './model.js';
 
 type Checkpoint = NonNullable<RunStep['checkpoint']>;
 export interface Chapter {
   number: number; steps: number[]; session: number; startedAt: string; endedAt: string;
   prompt: { step: number; text: string; edited: boolean } | undefined;
-  promptState: 'own' | 'continues' | 'unpublished' | 'none';
+  promptState: 'own' | 'continues' | 'unpublished' | 'none'; newSession: boolean;
   headline: string; report: string | undefined;
   commit: { step: number; sha: string; subject: string; url: string | undefined } | undefined;
   files: number; additions: number; deletions: number; tools: number; failed: number;
@@ -46,10 +46,11 @@ export function chapters(bundle: RunGistBundle): Chapter[] {
     for (const step of mine) for (const file of step.changes?.files ?? []) { paths.add(file.path); additions += file.additions; deletions += file.deletions; }
     const report = mine.flatMap(s => s.messages).findLast(m => m.trim())?.trim();
     const own = group.opens && first.prompt?.trim() ? { step: first.index, text: first.prompt.trim(), edited: first.promptEdited === true } : undefined;
+    const missing = group.opens && !own ? promptForStep(steps, first.index) : undefined;
     const caption = shot?.checkpoint?.caption?.trim() || undefined;
     return {
       number: n + 1, steps: group.steps, session: first.session, startedAt: first.startedAt, endedAt: final.endedAt,
-      prompt: own, promptState: own ? 'own' : !group.opens ? 'continues' : first.kind === 'prompt' ? 'unpublished' : 'none',
+      prompt: own, promptState: own ? 'own' : !missing ? 'continues' : missing.kind === 'unpublished' ? 'unpublished' : 'none', newSession: !!missing && missing.kind !== 'own' && missing.newSession,
       headline: clipWords(committed?.commit ? subjectOf(committed.commit.message) : caption ?? (report ? firstSentence(report) : own ? firstLine(own.text) : final.title), 110),
       report,
       commit: committed?.commit ? { step: committed.index, sha: committed.commit.sha, subject: firstLine(committed.commit.message), url: repo ? `${repo}/commit/${committed.commit.sha}` : undefined } : undefined,
@@ -133,8 +134,8 @@ export function sharePost(bundle: RunGistBundle, url: string): string {
   const title = bundle.title.replace(/\s+/g, ' ').trim(), over = postLength(write(title), url) - X_LIMIT;
   return over > 0 ? write(clipWords(title, Math.max(12, [...title].length - over))) : write(title);
 }
-export const badgeMarkdown = (url: string): string => `[![RunGist verified](${url}/badge.svg)](${url})`;
+export const badgeMarkdown = (url: string): string => `[![HowICooked verified](${url}/badge.svg)](${url})`;
 export const agentLink = (url: string): string => `${url}.md`;
 export const stepLink = (url: string, step: number): string => `${url}#s${step + 1}`;
 export const promptChapters = (list: readonly Chapter[]): Chapter[] => list.filter(chapter => chapter.prompt);
-export const receiptName = (title: string): string => `${title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '') || 'run'}-rungist-receipt.png`;
+export const receiptName = (title: string): string => `${title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '') || 'run'}-howicooked-receipt.png`;

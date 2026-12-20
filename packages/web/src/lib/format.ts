@@ -6,7 +6,7 @@ export function dur(ms: number): string {
   if (s >= 60) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
   return ms > 0 && ms < 1000 ? `${ms}ms` : `${s}s`;
 }
-export const sLabel = (index: number): string => `S${index + 1}`;
+export const sLabel = (index: number): string => `Step ${index + 1}`;
 export const shortHash = (hash: string): string => `${hash.slice(0, 4)}…${hash.slice(-4)}`;
 export const midHash = (hash: string, head = 20): string => `${hash.slice(0, head)}…${hash.slice(-6)}`;
 const tidy = (text: string): string => text.replace(/[\s.,;:–—-]+$/, '');

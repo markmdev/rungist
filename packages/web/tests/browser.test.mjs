@@ -266,6 +266,85 @@ await test('two steps citing one SHA show one commit in the listing, SVG and Rec
   assert.deepEqual(problems, []);
 });
 
+await test('pressing a step label on the timeline opens that step, the last one included, on desktop and phone', async t => {
+  const last = film.steps.length - 1;
+  for (const device of [DESKTOP, PHONE]) {
+    const { page, problems } = await open(t, `/t/${filmId}#s${last - 1}`, device);
+    await page.locator('.ctl .pos').filter({ hasText: `Step ${last - 1} of ${film.steps.length}` }).waitFor();
+    const label = page.locator('.reel .marks span').nth(last);
+    assert.doesNotMatch(await label.getAttribute('class'), /quiet/, 'the last step has no visible label');
+    const box = await label.boundingBox(), at = [box.x + box.width / 2, box.y + 6];
+    if (device === PHONE) await page.touchscreen.tap(...at); else await page.mouse.click(...at);
+    await page.locator('.ctl .pos').filter({ hasText: `Step ${last + 1} of ${film.steps.length}` }).waitFor({ timeout: 3000 });
+    assert.equal(new URL(page.url()).hash, `#s${last + 1}`);
+    const track = await page.locator('.reel').boundingBox();
+    await page.mouse.click(track.x + 2, track.y + 30);
+    await page.locator('.ctl .pos').filter({ hasText: `Step 1 of ${film.steps.length}` }).waitFor({ timeout: 3000 });
+    assert.deepEqual(problems, []);
+  }
+});
+
+await test('on a phone the header keeps the product name and lets the run title give way', async t => {
+  const board = await fetch(server.origin + '/api/boards', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.44' }, body: JSON.stringify({ name: 'Header check board with a long name' }) });
+  assert.equal(board.status, 201);
+  for (const path of [`/t/${filmId}`, '/boards', `/b/${(await board.json()).slug}`]) {
+    const { page, problems } = await open(t, path, PHONE);
+    const name = page.locator('.bar .brand b');
+    await name.waitFor({ timeout: 5000 });
+    assert.equal(await name.innerText(), 'HowICooked');
+    const box = await name.boundingBox(), width = PHONE.viewport.width;
+    assert.ok(box.width > 60 && box.x >= 0 && box.x + box.width <= width, 'the product name is cut or off screen');
+    const parts = await page.locator('.bar > .brand, .bar > .crumb, .bar > .acts').evaluateAll(els => els.map(el => { const r = el.getBoundingClientRect(); return [r.left, r.right]; }));
+    for (const [i, [left]] of parts.entries()) if (i) assert.ok(left >= parts[i - 1][1], 'header parts overlap');
+    const crumbs = await page.locator('.bar .crumb .here > span:not(.sep)').evaluateAll(els => els.map(el => { const r = el.getBoundingClientRect(); return [r.left, r.right]; }));
+    for (const [i, [left]] of crumbs.entries()) if (i) assert.ok(left - crumbs[i - 1][1] >= 4, 'breadcrumb names run together');
+    assert.ok(parts.at(-1)[1] <= width);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= width, 'the page scrolls sideways');
+    assert.deepEqual(problems, []);
+  }
+});
+
+await test('both ways into the Gallery list every featured run, and a card opens its run', async t => {
+  const ids = [];
+  for (const title of ['Gallery run one', 'Gallery run two']) {
+    const bundle = { ...structuredClone(film), title };
+    const published = await fetch(server.origin + '/api/traces', { method: 'POST', headers: { 'X-Admin-Token': env.ADMIN_TOKEN }, body: canonicalJson(bundle) });
+    assert.equal(published.status, 201);
+    ids.push((await published.json()).id);
+  }
+  const { traces } = await (await fetch(server.origin + '/api/traces')).json();
+  assert.ok(traces.length >= 2);
+  const { page, problems } = await open(t, `/t/${ids[0]}`);
+  const cards = page.locator('.gal a.gcard');
+  await page.getByRole('button', { name: `Explore all ${traces.length} live recipes` }).click();
+  assert.deepEqual(await cards.evaluateAll(links => links.map(a => a.getAttribute('href'))), traces.map(row => `/t/${row.id}`));
+  await page.locator(`.gal a.gcard[href="/t/${ids[1]}"]`).click();
+  await page.waitForURL(url => url.pathname === `/t/${ids[1]}`);
+  await page.locator('main.stage').waitFor();
+  assert.equal(await cards.count(), 0);
+  await page.locator('.views').getByRole('button', { name: 'Gallery', exact: true }).click();
+  assert.equal(await cards.count(), traces.length);
+  assert.equal(await page.locator('.gal a.gcard[aria-current=page]').getAttribute('href'), `/t/${ids[1]}`);
+  await page.locator('.gal a.gcard[aria-current=page]').click();
+  await page.locator('main.stage').waitFor();
+  assert.equal(new URL(page.url()).pathname, `/t/${ids[1]}`);
+  assert.deepEqual(problems, []);
+});
+
+await test('the diff inspector keeps a gap between file tabs', async t => {
+  const step = film.steps.findLastIndex(s => (s.changes?.files.filter(f => f.diff).length ?? 0) > 1);
+  const { page, problems } = await open(t, `/t/${filmId}#s${step + 1}`);
+  await page.getByRole('button', { name: 'Inspect Diff & Tools' }).click();
+  const tabs = await page.locator('.drawer .chips button').evaluateAll(buttons => buttons.map(b => { const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }));
+  assert.equal(tabs.length, film.steps[step].changes.files.filter(f => f.diff).length);
+  for (const [i, tab] of tabs.entries()) {
+    if (!i) continue;
+    const before = tabs[i - 1], sameRow = tab.top < before.bottom;
+    assert.ok((sameRow ? tab.left - before.right : tab.top - before.bottom) >= 4, 'file tabs touch');
+  }
+  assert.deepEqual(problems, []);
+});
+
 await browser.close();
 await server.close();
 db.close();

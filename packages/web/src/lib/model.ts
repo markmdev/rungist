@@ -20,8 +20,8 @@ export const safeRepoUrl = (url: string | undefined): string | undefined => isSa
 
 export type StepPrompt =
   | { kind: 'own'; step: number }
-  | { kind: 'unpublished'; newSession: boolean }
-  | { kind: 'none'; newSession: boolean };
+  | { kind: 'unpublished'; newSession: boolean; step: number }
+  | { kind: 'none'; newSession: boolean; step: number };
 export const startsPrompt = (steps: readonly RunStep[], i: number): boolean => i === 0 || steps[i].kind === 'prompt' || steps[i].prompt !== undefined || steps[i].session !== steps[i - 1].session;
 export function promptForStep(steps: readonly RunStep[], index: number): StepPrompt {
   for (let i = index; i >= 0; i--) {
@@ -29,11 +29,12 @@ export function promptForStep(steps: readonly RunStep[], index: number): StepPro
     if (steps[i].prompt?.trim()) return { kind: 'own', step: i };
     const newSession = i > 0 && steps[i].session !== steps[i - 1].session;
     return steps[i].kind === 'prompt' || steps[i].prompt !== undefined
-      ? { kind: 'unpublished', newSession }
-      : { kind: 'none', newSession };
+      ? { kind: 'unpublished', newSession, step: i }
+      : { kind: 'none', newSession, step: i };
   }
-  return { kind: 'none', newSession: false };
+  return { kind: 'none', newSession: false, step: 0 };
 }
+export const unpublishedPromptNote = (newSession: boolean, atStart: boolean): string => newSession ? `${atStart ? 'A new session starts here. ' : ''}The publisher did not publish this session’s prompt.` : 'The publisher did not publish this prompt.';
 export function promptOwner(steps: readonly RunStep[], index: number): number {
   const found = promptForStep(steps, index);
   return found.kind === 'own' ? found.step : -1;
@@ -75,9 +76,11 @@ export function reel(bundle: RunGistBundle): { calls: ReelCall[]; metric: 'time'
 
 export interface ReelLabel { shown: boolean; flipped: boolean; left: number; right: number }
 export const REEL_LABEL_GAP = 6;
+export const REEL_COMPACT_WIDTH = 480;
+export const reelLabelText = (index: number, width: number): string => width < REEL_COMPACT_WIDTH ? String(index + 1) : sLabel(index);
 export function reelLabels(starts: readonly number[], current: number, width: number): ReelLabel[] {
   const labels = starts.map((x, i) => {
-    const at = x * width, wide = 5 + 5.7 * sLabel(i).length, flipped = at + wide > width;
+    const at = x * width, wide = 5 + 5.7 * reelLabelText(i, width).length, flipped = at + wide > width;
     return { shown: i === current, flipped, left: flipped ? at - wide : at, right: flipped ? at : at + wide };
   });
   const clear = (a: ReelLabel, b: ReelLabel | undefined): boolean => !b || a.left - b.right >= REEL_LABEL_GAP || b.left - a.right >= REEL_LABEL_GAP;

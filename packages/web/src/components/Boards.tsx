@@ -90,7 +90,7 @@ export function BoardPage({ detail, check, notify, onCopy, onOpen, onPublish, on
   const tally = sealTally(runs, seals), cached = nexusShare(board), found = searchRuns(runs, query);
   const exportAs = (kind: 'json' | 'csv') => {
     const audit = boardAudit(detail, seals, location.origin, new Date().toISOString());
-    download(`rungist-board-${board.slug}.${kind}`, kind === 'json' ? `${JSON.stringify(audit, null, 2)}\n` : auditCsv(audit), kind === 'json' ? 'application/json' : 'text/csv');
+    download(`howicooked-board-${board.slug}.${kind}`, kind === 'json' ? `${JSON.stringify(audit, null, 2)}\n` : auditCsv(audit), kind === 'json' ? 'application/json' : 'text/csv');
     notify(`Audit ${kind.toUpperCase()} downloaded`);
   };
   const remove = async (run: BoardRun) => {

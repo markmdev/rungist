@@ -1,0 +1,20 @@
+name = "howicooked"
+main = "src/index.ts"
+compatibility_date = "2025-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rungist"
+database_id = "3f2fce65-e2e1-4334-9247-a252b4db212c"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "rungist-traces"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "none"
+html_handling = "none"
+run_worker_first = ["/t/*", "/b/*", "/boards", "/api/*", "/a/*", "/install.sh", "/"]

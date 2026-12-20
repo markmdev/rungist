@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Caret } from './icons.js';
 
 export const agentPrompt = (origin: string): string => [
-  `Install RunGist: curl -fsSL ${origin}/install.sh | sh`,
+  `Install the HowICooked CLI: curl -fsSL ${origin}/install.sh | sh`,
   'After each milestone, run: rungist checkpoint "<what changed>" --image <screenshot.png>',
   `When the task is done, run: rungist publish --endpoint ${origin} and give me the link.`,
 ].join('\n');

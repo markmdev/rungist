@@ -14,7 +14,7 @@ export interface CardOptions { host?: string }
 export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 630;
 
-const BG = '#07080B', TEXT = '#F4F1EC', DIM = '#A6A5B4', MUTE = '#7C7B8C', ACCENT = '#FFB05C', INK = '#FFCF88';
+const BG = '#FAF9F6', PANEL = '#FFFFFF', LINE = '#E4E1DA', TEXT = '#111111', DIM = '#52504B', MUTE = '#6B6862', ACCENT = '#0F766E', INK = '#0F766E';
 // WHY: Helvetica, Arial and Liberation Sans share advance widths, so one table measures all three.
 const SANS = "'Helvetica Neue',Helvetica,Arial,'Liberation Sans',sans-serif";
 const MONO = "ui-monospace,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace";
@@ -98,7 +98,7 @@ const labelWidth = (text: string, { size, weight = 400, family = 'sans', trackin
 
 const mark = (x: number, y: number, size: number, id: string, digest?: string): string => `<g transform="translate(${r(x + size / 2)} ${r(y + size / 2)}) scale(${(size / (SEAL_EXTENT * 2)).toFixed(4)})">${sealMarkSvg(id, digest)}</g>`;
 
-// WHY: the backdrop is two soft lights on obsidian with instrument arcs at the edges, the same studio the launch film was rendered in.
+// WHY: the backdrop is two soft washes on paper with instrument arcs at the edges, the same sheet the viewer is printed on.
 function frame(): string {
   const arcs = (cx: number, cy: number, from: number, color: string): string => {
     const out: string[] = [];
@@ -112,18 +112,19 @@ function frame(): string {
   };
   return [
     '<defs>',
-    '<radialGradient id="warm" cx="-40" cy="-60" r="760" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FF9A3C" stop-opacity=".46"/><stop offset=".42" stop-color="#C2621F" stop-opacity=".13"/><stop offset="1" stop-color="#C2621F" stop-opacity="0"/></radialGradient>',
-    '<radialGradient id="cool" cx="1250" cy="720" r="780" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#6A6FF2" stop-opacity=".5"/><stop offset=".45" stop-color="#3A3D9E" stop-opacity=".14"/><stop offset="1" stop-color="#3A3D9E" stop-opacity="0"/></radialGradient>',
-    '<radialGradient id="halo" cx="930" cy="304" r="300" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFB45C" stop-opacity=".1"/><stop offset="1" stop-color="#FFB45C" stop-opacity="0"/></radialGradient>',
+    '<radialGradient id="warm" cx="-40" cy="-60" r="760" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#F5C98A" stop-opacity=".5"/><stop offset=".42" stop-color="#F5C98A" stop-opacity=".14"/><stop offset="1" stop-color="#F5C98A" stop-opacity="0"/></radialGradient>',
+    '<radialGradient id="cool" cx="1250" cy="720" r="780" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7FCFC0" stop-opacity=".42"/><stop offset=".45" stop-color="#7FCFC0" stop-opacity=".12"/><stop offset="1" stop-color="#7FCFC0" stop-opacity="0"/></radialGradient>',
+    '<radialGradient id="halo" cx="930" cy="304" r="300" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".9"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>',
     `<clipPath id="page"><rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}"/></clipPath>`,
     '</defs>',
     `<rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="${BG}"/>`,
     `<rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="url(#warm)"/><rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="url(#cool)"/><rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="url(#halo)"/>`,
-    `<g clip-path="url(#page)">${arcs(-640, 250, 700, '#FFB45C')}${arcs(1900, 400, 760, '#8E94FF')}</g>`,
+    `<g clip-path="url(#page)">${arcs(-640, 250, 700, '#A16207')}${arcs(1900, 400, 760, '#0F766E')}</g>`,
+    `<rect x=".5" y=".5" width="${CARD_WIDTH - 1}" height="${CARD_HEIGHT - 1}" fill="none" stroke="${LINE}"/>`,
   ].join('');
 }
 
-const header = (): string => mark(70, 50, 40, 'brand') + label(122, 79, 'RunGist', { size: 25, fill: TEXT, weight: 700, tracking: -0.4 });
+const header = (): string => mark(70, 50, 40, 'brand') + label(122, 79, 'HowICooked', { size: 25, fill: TEXT, weight: 700, tracking: -0.4 });
 
 const ROSETTE = { cx: 930, cy: 304, scale: 2.06 };
 const TEXT_EDGE = ROSETTE.cx - SEAL_EXTENT * ROSETTE.scale - 28;
@@ -182,7 +183,7 @@ export function renderTraceOgSvg(trace: TraceCard, options: CardOptions = {}): s
     ...(trace.checkpoints > 0 ? [{ value: num(trace.checkpoints), unit: trace.checkpoints === 1 ? 'checkpoint' : 'checkpoints' }] : []),
     ...(share ? [{ value: share, unit: trace.nexus ? 'Nexus cache reads' : 'cache reads' }] : []),
   ];
-  return card(`${name}. RunGist build receipt, ${count(trace.steps, 'step')}${cache ? `, ${cache}` : ''}, sha256:${trace.rootHash}`, [
+  return card(`${name}. HowICooked build receipt, ${count(trace.steps, 'step')}${cache ? `, ${cache}` : ''}, sha256:${trace.rootHash}`, [
     header(), title(name, 'HOW IT WAS BUILT'), figures(facts, 416),
     engraving(`SHA-256 CHAIN · ${num(trace.steps)} ${trace.steps === 1 ? 'LINK' : 'LINKS'}`, trace.rootHash, false),
     rosette(trace.rootHash, false), footer(options.host),
@@ -192,7 +193,7 @@ export function renderTraceOgSvg(trace: TraceCard, options: CardOptions = {}): s
 export function renderBoardOgSvg(board: BoardCard, options: CardOptions = {}): string {
   const name = tidy(board.title) || 'Proof board', share = cacheReadShare({ freshInputTokens: board.nexusFreshInputTokens, cacheReadTokens: board.nexusCacheReadTokens });
   const verified = Math.min(board.verified, board.traces), whole = board.traces > 0 && verified === board.traces;
-  return card(`${name}. RunGist proof board, ${count(board.traces, 'run')}, ${num(verified)} verified${share ? `, ${NEXUS_SHARE_LABEL} ${share}` : ''}`, [
+  return card(`${name}. HowICooked proof board, ${count(board.traces, 'run')}, ${num(verified)} verified${share ? `, ${NEXUS_SHARE_LABEL} ${share}` : ''}`, [
     header(), title(name, 'PROOF BOARD'),
     figures([{ value: num(board.traces), unit: board.traces === 1 ? 'run' : 'runs' }, { value: num(verified), unit: 'verified' }, ...(share ? [{ value: share, unit: NEXUS_SHARE_LABEL }] : [])], 416),
     engraving(`BOARD DIGEST · SHA-256 OF ${num(board.traces)} RUN ${board.traces === 1 ? 'ROOT' : 'ROOTS'}`, board.digest, !whole),
@@ -200,25 +201,25 @@ export function renderBoardOgSvg(board: BoardCard, options: CardOptions = {}): s
   ]);
 }
 
-export const renderIconSvg = (): string => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${BG}"/>${mark(6, 6, 52, 'icon')}</svg>`;
+export const renderIconSvg = (): string => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="${BG}" stroke="${LINE}"/>${mark(6, 6, 52, 'icon')}</svg>`;
 
 export function badgeText(trace: TraceCard): string {
   const share = cachedShare(trace.freshInputTokens, trace.cacheReadTokens);
   return [...(trace.nexus ? ['Fireworks Nexus'] : []), count(trace.steps, 'step'), ...(trace.commits > 0 ? [count(trace.commits, 'commit')] : []), ...(share ? [`${share} cached`] : [])].join(' · ');
 }
 export function renderTraceBadgeSvg(trace: TraceCard): string {
-  const text = badgeText(trace), size = 11, brand = 'RunGist', name = escapeXml(`RunGist verified: ${text} · sha256:${trace.rootHash.slice(0, 16)}`);
+  const text = badgeText(trace), size = 11, brand = 'HowICooked', name = escapeXml(`HowICooked verified: ${text} · sha256:${trace.rootHash.slice(0, 16)}`);
   const brandWidth = textWidth(brand, size, true) + 0.2 * (brand.length - 1), textW = textWidth(text, size) + 0.2 * ([...text].length - 1);
   const left = Math.ceil(7 + 12 + 5 + brandWidth + 7), right = Math.ceil(8 + 9 + 5 + textW + 9), width = left + right;
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20" viewBox="0 0 ${width} 20" role="img" aria-label="${name}"><title>${name}</title>`,
     `<rect width="${width}" height="20" rx="4" fill="${BG}"/>`,
-    `<path d="M${left} 0h${right - 4}a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4h-${right - 4}z" fill="#18181C"/>`,
-    `<rect x=".5" y=".5" width="${width - 1}" height="19" rx="3.5" fill="none" stroke="#FFFFFF" stroke-opacity=".16"/>`,
+    `<path d="M${left} 0h${right - 4}a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4h-${right - 4}z" fill="${PANEL}"/>`,
+    `<rect x=".5" y=".5" width="${width - 1}" height="19" rx="3.5" fill="none" stroke="#111111" stroke-opacity=".2"/>`,
     mark(6, 3, 14, 'badge', trace.rootHash),
     label(24, 14, brand, { size, fill: TEXT, weight: 700, tracking: 0.2 }),
     `<path d="M${left + 8.5} 10.3l2.6 2.6 5-5.6" fill="none" stroke="${ACCENT}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,
-    label(left + 22, 14, text, { size, fill: '#D6D6DB', tracking: 0.2 }),
+    label(left + 22, 14, text, { size, fill: DIM, tracking: 0.2 }),
     '</svg>',
   ].join('');
 }

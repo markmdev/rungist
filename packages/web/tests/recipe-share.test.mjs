@@ -71,18 +71,38 @@ await test('a build reads as chapters: a prompt opens one, a commit closes one, 
   assert.equal(third.checkpoint, undefined);
 });
 
+await test('a prompt left out inside one session is not called a new session in Recipe or on the Stage', () => {
+  const bundle = story(), { steps } = bundle;
+  for (const step of steps) step.session = 0;
+  bundle.sessions.length = 1;
+  const omitted = chapters(bundle).find(chapter => chapter.steps[0] === 4);
+  assert.deepEqual([omitted.promptState, omitted.newSession], ['unpublished', false]);
+  const recipe = text(renderToStaticMarkup(createElement(RecipeView, { bundle, onSelectStep() {}, onOpenCompare() {} })));
+  assert.match(recipe, /The publisher did not publish this prompt\./);
+  assert.doesNotMatch(recipe, /A new session starts here/);
+  const player = new Player(steps.map(units)), { calls } = reel(bundle);
+  const stage = text(renderToStaticMarkup(createElement(Stage, { bundle, calls, player, now: { step: 4, call: 0, playing: false, speed: 1 } })));
+  assert.match(stage, /The publisher did not publish this prompt\./);
+  assert.doesNotMatch(stage, /A new session starts here/);
+});
+
 await test('Stage stops at unpublished prompts and session boundaries just like Recipe', () => {
   const bundle = story(), { steps } = bundle;
   const player = new Player(steps.map(units)), { calls } = reel(bundle);
   const stage = step => text(renderToStaticMarkup(createElement(Stage, { bundle, calls, player, now: { step, call: 0, playing: false, speed: 1 } })));
   assert.ok(stage(3).includes(steps[0].prompt));
+  assert.match(stage(3), /Step 4 of 7 Click a step to scrub v1 → v2 /);
   assert.equal(chapters(bundle).at(-1).promptState, 'unpublished');
   assert.ok(!stage(5).includes(steps[0].prompt), 'inherited the preceding session’s prompt');
-  assert.match(stage(5), /A new session starts here\. The publisher did not publish its prompt\./);
+  assert.match(stage(4), /A new session starts here\. The publisher did not publish this session’s prompt\./);
+  assert.match(stage(5), /The publisher did not publish this session’s prompt\./);
+  assert.doesNotMatch(stage(5), /A new session starts here/, 'repeated the session start on a later step');
   steps[4].kind = 'milestone';
   assert.equal(chapters(bundle).at(-1).promptState, 'none');
   assert.ok(!stage(5).includes(steps[0].prompt), 'crossed a session boundary');
-  assert.match(stage(5), /A new session starts here\. No prompt was recorded for this session\./);
+  assert.match(stage(4), /A new session starts here\. No prompt was recorded for this session\./);
+  assert.match(stage(5), /No prompt was recorded for this session\./);
+  assert.doesNotMatch(stage(5), /A new session starts here/, 'repeated the session start on a later step');
   steps[2].kind = 'prompt';
   assert.ok(!stage(3).includes(steps[0].prompt), 'skipped an unpublished prompt in the same session');
   assert.match(stage(3), /The publisher did not publish this prompt\./);
@@ -128,12 +148,12 @@ await test('the post for X carries real numbers, the link, and fits the limit', 
 
 await test('badge, agent link and receipt name are built from the trace URL and title', () => {
   const url = 'https://rungist.example/t/orchard-0123456789abcdef';
-  assert.equal(badgeMarkdown(url), `[![RunGist verified](${url}/badge.svg)](${url})`);
+  assert.equal(badgeMarkdown(url), `[![HowICooked verified](${url}/badge.svg)](${url})`);
   assert.equal(agentLink(url), `${url}.md`);
-  assert.equal(receiptName('Orchard — a Pricing Page!'), 'orchard-a-pricing-page-rungist-receipt.png');
-  assert.equal(receiptName('Café déjà vu'), 'cafe-deja-vu-rungist-receipt.png');
-  assert.equal(receiptName('日本語'), 'run-rungist-receipt.png');
-  assert.ok(receiptName('x'.repeat(200)).length <= 60 + '-rungist-receipt.png'.length);
+  assert.equal(receiptName('Orchard — a Pricing Page!'), 'orchard-a-pricing-page-howicooked-receipt.png');
+  assert.equal(receiptName('Café déjà vu'), 'cafe-deja-vu-howicooked-receipt.png');
+  assert.equal(receiptName('日本語'), 'run-howicooked-receipt.png');
+  assert.ok(receiptName('x'.repeat(200)).length <= 60 + '-howicooked-receipt.png'.length);
 });
 
 await test('an agent report splits into paragraphs and lists; times read in UTC', () => {
@@ -165,7 +185,7 @@ await test('the recipe shows prompt, checkpoint and one outcome line, and keeps 
   assert.match(html, /Build the pricing page with three tiers\./);
   assert.match(html, /edited by the publisher/);
   assert.equal(html.match(/Copy prompt/g).length, 1);
-  assert.match(html, /The publisher did not publish its prompt\./);
+  assert.match(html, /A new session starts here\. The publisher did not publish this session’s prompt\./);
   assert.match(html, /Same prompt\. The agent keeps going/);
   assert.deepEqual([...html.matchAll(/class="cx-line".*?<\/button>/gs)].map(m => text(m[0].slice(m[0].indexOf('>') + 1))), [
     '3 actions 2 files +124 −2 1 failed, then carried on screenshot checkpoint Expand', '2 actions 1 file +9 −5 screenshot checkpoint Expand', '2 actions commit 3333333 Expand',
@@ -197,7 +217,7 @@ await test('the share kit offers the receipt, the post, the badge and the agent 
   const html = kit({ traceUrl: url });
   assert.match(html, /role="dialog"/);
   assert.equal(stepLink(url, 11), `${url}#s12`);
-  for (const label of ['Copy link to S12', 'Copy for Agent', 'Open PR Card']) assert.match(html, new RegExp(label));
+  for (const label of ['Copy link to Step 12', 'Copy for Agent', 'Open PR Card']) assert.match(html, new RegExp(label));
   assert.match(html, /<code>#s12<\/code>/);
   const unpublished = kit({ traceUrl: undefined });
   assert.match(unpublished, /local preview\. Publish it to get its link/);

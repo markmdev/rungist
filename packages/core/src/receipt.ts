@@ -79,7 +79,7 @@ export function receiptRows(r: PrReceipt): ReceiptRow[] {
 export function formatPrReceipt(r: PrReceipt): string {
   const { facts } = r, rows = receiptRows(r);
   const title = `**${text(r.title)}**`;
-  const lines = [RECEIPT_MARKER, `### RunGist receipt · ${r.seal.ok ? 'Unaltered' : 'VOID'}`, '',
+  const lines = [RECEIPT_MARKER, `### HowICooked receipt · ${r.seal.ok ? 'Unaltered' : 'VOID'}`, '',
     `${r.url ? `[${title}](${r.url})` : title} · ${count(facts.steps, 'step')} · ${count(facts.sessions, 'session')} · ${r.agents.map(text).join(', ')}`, '',
     '| Check | Result |', '| --- | --- |', ...rows.map(row => `| ${row.check} | ${row.autolinks ? row.result : text(row.result)}${row.code ? ` \`${row.code}\`` : ''} |`)];
   const fold = (summary: string, body: string[]) => lines.push('', `<details><summary>${summary}</summary>`, '', ...body, '', '</details>');

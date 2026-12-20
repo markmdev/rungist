@@ -15,7 +15,7 @@ function ReceiptView({ pending, raw }: { pending: Promise<PrReceipt>; raw: boole
   if (raw) return <pre className="rcpt md">{formatPrReceipt(receipt)}</pre>;
   return (
     <div className={`rcpt ${receipt.seal.ok ? '' : 'void'}`}>
-      <h4><Mark size={18} digest={receipt.seal.rootHash} />RunGist receipt · {receipt.seal.ok ? 'Unaltered' : 'VOID'}</h4>
+      <h4><Mark size={18} digest={receipt.seal.rootHash} />HowICooked receipt · {receipt.seal.ok ? 'Unaltered' : 'VOID'}</h4>
       <p><b>{receipt.title}</b> · {plural(receipt.facts.steps, 'step')} · {receipt.agents.join(', ')}</p>
       <dl>{receiptRows(receipt).map(row => <div key={row.check}><dt>{row.check}</dt><dd>{row.result}{row.code && <code>{row.code}</code>}</dd></div>)}</dl>
       {receipt.url ? <a href={receipt.url}>Replay Agent Run</a> : <small>Publish this run to add its replay link.</small>}
