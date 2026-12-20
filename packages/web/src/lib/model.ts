@@ -18,8 +18,9 @@ export function resultOf(call: ToolCall): string {
 export { clipPath as clipUrl, stillPath as assetUrl } from '@rungist/core';
 export const safeRepoUrl = (url: string | undefined): string | undefined => isSafeRepoUrl(url) ? url : undefined;
 
+export const startsPrompt = (steps: readonly RunStep[], i: number): boolean => i === 0 || steps[i].kind === 'prompt' || steps[i].prompt !== undefined || steps[i].session !== steps[i - 1].session;
 export function promptOwner(steps: readonly RunStep[], index: number): number {
-  for (let i = index; i >= 0; i--) if (steps[i].prompt !== undefined) return i;
+  for (let i = index; i >= 0; i--) if (startsPrompt(steps, i)) return steps[i].prompt?.trim() ? i : -1;
   return -1;
 }
 export function priorShot(steps: readonly RunStep[], index: number): number {

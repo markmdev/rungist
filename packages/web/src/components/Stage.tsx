@@ -19,10 +19,10 @@ const capturedBy = { agent: 'captured by the agent', 'rungist-checkpoint': 'rung
 
 function Prompt({ bundle, step, nexus, onTelemetry }: { bundle: RunGistBundle; step: number; nexus: string | undefined; onTelemetry: () => void }) {
   const [open, setOpen] = useState(false);
-  const owner = promptOwner(bundle.steps, step), total = bundle.steps.filter(s => s.prompt !== undefined).length;
+  const owner = promptOwner(bundle.steps, step), total = bundle.steps.filter(s => s.prompt?.trim()).length;
   const chip = nexus && <button className="nx-chip" title="Open telemetry for this run’s Fireworks Nexus sessions" onClick={onTelemetry}>{nexus}</button>;
   if (owner < 0) return <div className="prompt"><div className="eyebrow"><span>Prompt</span>{chip}</div><p className="none">No prompt is recorded before this step.</p></div>;
-  const source = bundle.steps[owner], text = source.prompt ?? '', nth = bundle.steps.slice(0, owner + 1).filter(s => s.prompt !== undefined).length;
+  const source = bundle.steps[owner], text = source.prompt ?? '', nth = bundle.steps.slice(0, owner + 1).filter(s => s.prompt?.trim()).length;
   const first = text.split('\n').find(line => line.trim()) ?? '';
   return (
     <div className={`prompt ${open ? 'open' : ''}`}>

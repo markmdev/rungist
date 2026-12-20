@@ -1,4 +1,4 @@
-import { canonicalJson, detectMediaMeta, isVideo, makeTraceId, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, MAX_VIDEO_BYTES, maxAssetBytes, measuredUsage, renderMarkdown, scanTraceForLeaks, sha256, traceFacts, validateBundle } from '@rungist/core';
+import { canonicalJson, detectMediaMeta, isVideo, makeTraceId, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, MAX_VIDEO_BYTES, maxAssetBytes, renderMarkdown, scanTraceForLeaks, sha256, traceFacts, validateBundle } from '@rungist/core';
 import type { Asset, RunGistBundle } from '@rungist/core';
 import { attachStatement, BOARD_SLUG, boardApi, boardCard, boardMeta, factColumns, publishTarget, TRACE_COLUMNS } from './boards.js';
 import { admin, allowed, byteRange, checkLength, decodeJson, equalHashes, fail, json, readBytes, RequestError, SAFE_HEADERS } from './http.js';
@@ -65,7 +65,7 @@ async function publish(request: Request, url: URL, env: Env): Promise<Response> 
   if (!checked.ok) return fail(checked.error === 'BUNDLE_TOO_LARGE' ? 413 : 422, checked.error);
   const b = checked.bundle, leaks = scanTraceForLeaks(b);
   if (leaks.length) return json({ error: 'UNSCRUBBED_CONTENT', findings: leaks.slice(0, 20).map(({ category, severity, location }) => ({ category, severity, location })), total: leaks.length }, 422);
-  const usage = measuredUsage(b.sessions), totals = [usage.freshInputTokens, usage.cacheReadTokens, usage.outputTokens];
+  const facts = traceFacts(b), { usage } = facts, totals = [usage.freshInputTokens, usage.cacheReadTokens, usage.outputTokens];
   if (!totals.every(Number.isSafeInteger)) return fail(422, 'INVALID_USAGE');
   for (const asset of b.assets) {
     const stored = await env.BUCKET.head(`assets/${asset.sha256}`);
@@ -88,8 +88,8 @@ async function publish(request: Request, url: URL, env: Env): Promise<Response> 
     manage_token_hash, received_at, secrets_scrubbed, values_scrubbed, outputs_withheld, nexus_fresh_input_tokens, nexus_cache_read_tokens)
     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${assetsPresent} RETURNING id`)
     .bind(id, rootHash, b.title, b.summary, canonicalJson(b.sessions), b.sessions.find(s => s.repo)?.repo?.url ?? null,
-      b.steps.length, b.steps.filter(s => s.checkpoint || s.kind === 'checkpoint').length, b.steps.filter(s => s.commit).length, ...totals,
-      b.steps.findLast(s => s.checkpoint?.asset)?.checkpoint?.asset ?? b.assets.find(asset => !isVideo(asset))?.sha256 ?? null, listed, manageHash, new Date().toISOString(), ...factColumns(traceFacts(b)), ...assetKeys);
+      facts.steps, b.steps.filter(s => s.checkpoint || s.kind === 'checkpoint').length, facts.commits, ...totals,
+      b.steps.findLast(s => s.checkpoint?.asset)?.checkpoint?.asset ?? b.assets.find(asset => !isVideo(asset))?.sha256 ?? null, listed, manageHash, new Date().toISOString(), ...factColumns(facts), ...assetKeys);
   const references = b.assets.map(({ sha256: hash }) => env.DB.prepare(`INSERT INTO trace_assets (trace_id, asset_sha256)
     SELECT ?, ? WHERE EXISTS (SELECT 1 FROM traces WHERE id = ? AND manage_token_hash = ?)`).bind(id, hash, id, manageHash));
   const results = await env.DB.batch([trace, ...references, ...(board ? [attachStatement(env, board, id)] : [])]);

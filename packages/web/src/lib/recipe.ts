@@ -1,6 +1,7 @@
+import { traceFacts } from '@rungist/core';
 import type { RunGistBundle, RunStep, ToolCall } from '@rungist/core';
 import { clipWords, plural } from './format.js';
-import { agentName, cachedShare, commandOf, failed, measuredUsage, nexusFacts, priorShot, safeRepoUrl } from './model.js';
+import { agentName, cachedShare, commandOf, failed, priorShot, safeRepoUrl, startsPrompt } from './model.js';
 
 type Checkpoint = NonNullable<RunStep['checkpoint']>;
 export interface Chapter {
@@ -20,7 +21,6 @@ const subjectOf = (message: string): string => {
   return subject ? subject[0].toUpperCase() + subject.slice(1) : firstLine(message);
 };
 const firstSentence = (text: string): string => firstLine(text).replace(/[*`]/g, '').match(/^.*?[.!?](?=\s|$)/)?.[0] ?? firstLine(text).replace(/[*`]/g, '');
-const startsPrompt = (steps: readonly RunStep[], i: number): boolean => i === 0 || steps[i].kind === 'prompt' || steps[i].prompt !== undefined || steps[i].session !== steps[i - 1].session;
 
 export function chapters(bundle: RunGistBundle): Chapter[] {
   const { steps } = bundle, groups: { steps: number[]; opens: boolean }[] = [];
@@ -63,13 +63,12 @@ export function chapters(bundle: RunGistBundle): Chapter[] {
 
 export interface RecipeFacts { steps: number; prompts: number; commits: number; cached: string | undefined; nexus: boolean; agents: string[]; repo: { url: string; label: string; github: boolean } | undefined }
 export function recipeFacts(bundle: RunGistBundle): RecipeFacts {
-  const url = safeRepoUrl(bundle.sessions.find(s => s.repo)?.repo?.url)?.replace(/\.git$/, '').replace(/\/$/, ''), nexus = nexusFacts(bundle);
-  const host = url ? new URL(url) : undefined, usage = measuredUsage(bundle.sessions);
+  const url = safeRepoUrl(bundle.sessions.find(s => s.repo)?.repo?.url)?.replace(/\.git$/, '').replace(/\/$/, '');
+  const host = url ? new URL(url) : undefined, { steps, commits, usage, nexus, sessions } = traceFacts(bundle);
   return {
-    steps: bundle.steps.length, prompts: bundle.steps.filter(s => s.prompt?.trim()).length,
-    commits: new Set(bundle.steps.flatMap(s => s.commit ? [s.commit.sha] : [])).size,
+    steps, commits, prompts: bundle.steps.filter(s => s.prompt?.trim()).length,
     cached: usage.cacheReadTokens > 0 ? cachedShare(usage) : undefined,
-    nexus: !!nexus && nexus.sessionCount === nexus.totalSessions,
+    nexus: nexus?.sessions === sessions,
     agents: [...new Set(bundle.sessions.map(s => `${agentName(s.agent)} on ${s.requestedModel}`))],
     repo: url && host ? { url, label: `${host.hostname}${host.pathname}`, github: host.hostname === 'github.com' } : undefined,
   };

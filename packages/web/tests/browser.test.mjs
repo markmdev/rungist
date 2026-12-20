@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { isVideo } from '@rungist/core';
+import { canonicalJson, computeStepHashes, isVideo } from '@rungist/core';
 import { listen, memory, staticAssets } from '../../worker/dist/tests/harness.js';
 import { sampleCodex } from '../dist/lib/samples.js';
 
@@ -185,6 +185,28 @@ await test('on a phone the selected inspector tab sits whole inside the tab stri
     assert.deepEqual(await selected(), { tab: label, cutLeft: 0, cutRight: 0 });
   }
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  assert.deepEqual(problems, []);
+});
+
+await test('two steps citing one SHA show one commit in the listing, SVG and Recipe', async t => {
+  const bundle = structuredClone(film);
+  const commit = bundle.steps.find(step => step.commit).commit;
+  for (const step of bundle.steps) delete step.commit;
+  bundle.steps[1].commit = bundle.steps[3].commit = commit;
+  bundle.provenance.stepHashes = await computeStepHashes(bundle.steps);
+  const published = await fetch(server.origin + '/api/traces', { method: 'POST', headers: { 'X-Admin-Token': env.ADMIN_TOKEN }, body: canonicalJson(bundle) });
+  assert.equal(published.status, 201);
+  const { id } = await published.json();
+  const { traces } = await (await fetch(server.origin + '/api/traces')).json();
+  const svg = await (await fetch(server.origin + '/t/' + id + '/card.svg')).text();
+  const { page, problems } = await open(t, '/t/' + id);
+  await page.getByRole('button', { name: 'Read Recipe' }).click();
+  const recipe = await page.locator('main.rcp header').first().innerText();
+  assert.deepEqual({
+    listing: traces.find(row => row.id === id).commit_count,
+    card: svg.replace(/<[^>]+>/g, ' ').match(/\b\d+\s+COMMITS?\b/)?.[0].replace(/\s+/g, ' '),
+    recipe: recipe.match(/\b\d+ (?:GitHub )?commits?\b/i)?.[0].replace(/GitHub /i, '').toLowerCase(),
+  }, { listing: 1, card: '1 COMMIT', recipe: '1 commit' });
   assert.deepEqual(problems, []);
 });
 
