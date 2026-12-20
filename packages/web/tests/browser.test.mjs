@@ -188,6 +188,20 @@ await test('on a phone the selected inspector tab sits whole inside the tab stri
   assert.deepEqual(problems, []);
 });
 
+await test('a blocked clipboard returns focus to Copy prompt', async t => {
+  const { page, problems } = await open(t, '/');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    document.execCommand = () => false;
+  });
+  const copy = page.getByRole('button', { name: 'Copy prompt' });
+  await copy.focus();
+  await page.keyboard.press('Enter');
+  await page.getByText('Copy was blocked by the browser').waitFor();
+  assert.ok(await copy.evaluate(button => button === document.activeElement));
+  assert.deepEqual(problems, []);
+});
+
 async function reviewForBoard(page, name) {
   await page.getByRole('button', { name: 'New Board' }).click();
   await page.getByLabel('Name', { exact: true }).fill(name);

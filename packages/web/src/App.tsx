@@ -10,6 +10,7 @@ import type { Router } from './lib/router.js';
 import { useDocumentEvent } from './shared-hooks/useDocumentEvent.js';
 import { AgentCard } from './components/AgentCard.js';
 import { Ambient } from './components/Ambient.js';
+import { copyText } from './components/CopyButton.js';
 import { Flagships } from './components/Flagships.js';
 import { Drawer } from './components/Drawer.js';
 import type { Tab } from './components/Drawer.js';
@@ -23,19 +24,8 @@ import { ShareKitModal } from './components/ShareKitModal.js';
 import { Stage } from './components/Stage.js';
 import { TopBar } from './components/TopBar.js';
 
-async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; }
-  catch (error) { if (!(error instanceof DOMException || error instanceof TypeError)) throw error; }
-  const area = document.createElement('textarea');
-  area.value = text; area.setAttribute('readonly', ''); area.className = 'sr';
-  document.body.append(area); area.select();
-  const ok = document.execCommand('copy');
-  area.remove();
-  return ok;
-}
-
-interface StudioProps { trace: Trace; check: ProofCheck; featured: Featured[]; player: Player; notify: (text: string) => void; onOpen: (id: string) => void; onHome: () => void; onBoards: () => void; onImport: () => void; onDeleted: () => void }
-function Studio({ trace, check, featured, player, notify, onOpen, onHome, onBoards, onImport, onDeleted }: StudioProps) {
+interface StudioProps { trace: Trace; check: ProofCheck; featured: Featured[]; player: Player; copy: (text: string, done: string) => void; notify: (text: string) => void; onOpen: (id: string) => void; onHome: () => void; onBoards: () => void; onImport: () => void; onDeleted: () => void }
+function Studio({ trace, check, featured, player, copy, notify, onOpen, onHome, onBoards, onImport, onDeleted }: StudioProps) {
   const state = useSyncExternalStore(check.subscribe, check.snapshot);
   const proof = useMemo<Proof>(() => ({ ...state, recompute: check.recompute, tamper: check.tamper, undo: check.undo, checkGithub: check.checkGithub }), [state, check]);
   const bundle = proof.bundle, local = trace.id === undefined;
@@ -55,7 +45,6 @@ function Studio({ trace, check, featured, player, notify, onOpen, onHome, onBoar
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); player.pause(); player.nudge(e.key === 'ArrowRight' ? 1 : -1); }
     else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) { e.preventDefault(); player.toggle(); }
   }, [player, reading]));
-  const copy = useCallback((text: string, done: string) => { void copyText(text).then(ok => notify(ok ? done : 'Copy was blocked by the browser')); }, [notify]);
   const step = Math.min(now.step, bundle.steps.length - 1), safe = { ...now, step };
   const copyAgent = () => { void (trace.id && proof.tampered === undefined ? loadMarkdown(trace.id) : Promise.resolve(undefined)).then(text => copy(text ?? renderMarkdown(bundle), 'Playbook copied for your agent')); };
   const remove = async () => {
@@ -112,12 +101,12 @@ export function App({ router }: { router: Router }) {
   }, []);
   const go = (path: string) => router.go(path);
   const openImport = () => setImporting(now => ({ ...now, open: true }));
-  const copy = (text: string, done: string) => { void copyText(text).then(ok => notify(ok ? done : 'Copy was blocked by the browser')); };
+  const copy = useCallback((text: string, done: string) => { void copyText(text).then(ok => notify(ok ? done : 'Copy was blocked by the browser')); }, [notify]);
   const bar = (crumbs: string[] = [], at?: 'boards') => <TopBar crumbs={crumbs} {...(at ? { at } : {})} onHome={() => go('/')} onBoards={() => go('/boards')} onImport={openImport} />;
 
   return <>
     <Ambient />
-    {view.kind === 'trace' && <Studio key={view.key} trace={view.trace} check={view.check} featured={featured} player={router.player} notify={notify} onOpen={id => go(`/t/${id}`)} onHome={() => go('/')} onBoards={() => go('/boards')} onImport={openImport}
+    {view.kind === 'trace' && <Studio key={view.key} trace={view.trace} check={view.check} featured={featured} player={router.player} copy={copy} notify={notify} onOpen={id => go(`/t/${id}`)} onHome={() => go('/')} onBoards={() => go('/boards')} onImport={openImport}
       onDeleted={() => { notify('Trace deleted. The link no longer works.'); void router.home(); }} />}
     {view.kind === 'boards' && <>{bar(['Boards'], 'boards')}<BoardsPage boards={view.boards} onOpen={slug => go(`/b/${slug}`)} onNew={() => setCreating(true)} /></>}
     {view.kind === 'board' && <>{bar(['Boards', view.detail.board.name], 'boards')}<BoardPage key={view.detail.board.slug} detail={view.detail} check={view.check} notify={notify} onCopy={copy} onOpen={id => go(`/t/${id}`)}

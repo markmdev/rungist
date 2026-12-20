@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { Ref } from 'react';
 import { Check, Copy } from './icons.js';
 
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; }
   catch (error) { if (!(error instanceof DOMException || error instanceof TypeError)) throw error; }
   const area = document.createElement('textarea'), before = document.activeElement;
