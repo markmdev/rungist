@@ -78,13 +78,19 @@ await test('Stage stops at unpublished prompts and session boundaries just like 
   assert.ok(stage(3).includes(steps[0].prompt));
   assert.equal(chapters(bundle).at(-1).promptState, 'unpublished');
   assert.ok(!stage(5).includes(steps[0].prompt), 'inherited the preceding session’s prompt');
+  assert.match(stage(5), /A new session starts here\. The publisher did not publish its prompt\./);
   steps[4].kind = 'milestone';
   assert.equal(chapters(bundle).at(-1).promptState, 'none');
   assert.ok(!stage(5).includes(steps[0].prompt), 'crossed a session boundary');
+  assert.match(stage(5), /A new session starts here\. No prompt was recorded for this session\./);
   steps[2].kind = 'prompt';
   assert.ok(!stage(3).includes(steps[0].prompt), 'skipped an unpublished prompt in the same session');
+  assert.match(stage(3), /The publisher did not publish this prompt\./);
   steps[2].prompt = '   ';
-  assert.match(stage(3), /No prompt is recorded/);
+  assert.match(stage(3), /The publisher did not publish this prompt\./);
+  steps[0].kind = 'milestone';
+  delete steps[0].prompt;
+  assert.match(stage(0), /No prompt is recorded before this step\./);
 });
 
 await test('a run with no commits still tells one chapter per prompt', async () => {
