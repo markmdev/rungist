@@ -86,7 +86,7 @@
 .rcp-end{padding-top:52px}
 .rcp-end p{margin:0;max-width:58ch;font-size:17px;line-height:1.55;color:var(--dim);text-wrap:pretty;overflow-wrap:anywhere}
 
-.cpy.copied{color:var(--ok);border-color:rgba(21,128,61,.45)}
+.cpy.copied{color:var(--ok-ink);border-color:rgba(21,128,61,.45)}
 .cpy.blocked{color:var(--warn);border-color:rgba(146,64,14,.45)}
 
 @media (hover:hover){.rcp-frame:hover{border-color:#2E2D2A}}

@@ -71,6 +71,21 @@ await test('a build reads as chapters: a prompt opens one, a commit closes one, 
   assert.equal(third.checkpoint, undefined);
 });
 
+await test('a prompt left out inside one session is not called a new session in Recipe or on the Stage', () => {
+  const bundle = story(), { steps } = bundle;
+  for (const step of steps) step.session = 0;
+  bundle.sessions.length = 1;
+  const omitted = chapters(bundle).find(chapter => chapter.steps[0] === 4);
+  assert.deepEqual([omitted.promptState, omitted.newSession], ['unpublished', false]);
+  const recipe = text(renderToStaticMarkup(createElement(RecipeView, { bundle, onSelectStep() {}, onOpenCompare() {} })));
+  assert.match(recipe, /The publisher did not publish this prompt\./);
+  assert.doesNotMatch(recipe, /A new session starts here/);
+  const player = new Player(steps.map(units)), { calls } = reel(bundle);
+  const stage = text(renderToStaticMarkup(createElement(Stage, { bundle, calls, player, now: { step: 4, call: 0, playing: false, speed: 1 } })));
+  assert.match(stage, /The publisher did not publish this prompt\./);
+  assert.doesNotMatch(stage, /A new session starts here/);
+});
+
 await test('Stage stops at unpublished prompts and session boundaries just like Recipe', () => {
   const bundle = story(), { steps } = bundle;
   const player = new Player(steps.map(units)), { calls } = reel(bundle);

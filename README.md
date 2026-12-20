@@ -89,7 +89,7 @@ The response carries the board's publish key once. The server stores only its SH
 rungist pr-comment "$RUNGIST_ENDPOINT/t/<trace-id>" --pr https://github.com/owner/repo/pull/12 --github --out receipt.md
 ```
 
-To post it automatically, copy [`.github/rungist-pr-receipt.example.yml`](.github/rungist-pr-receipt.example.yml) to `.github/workflows/rungist-pr-receipt.yml` and put a HowICooked link in the pull request description. It needs no secrets and keeps one sticky comment up to date. Set `RUNGIST_REQUIRED` to `'true'` to fail pull requests that carry no link. A receipt whose record does not hash to the ID in its link is marked VOID.
+To post it automatically, copy [`.github/rungist-pr-receipt.example.yml`](.github/rungist-pr-receipt.example.yml) to `.github/workflows/rungist-pr-receipt.yml` set `RUNGIST_ENDPOINT` in it to the host your runs are published on, and put a link from that host in the pull request description. The template ships with a placeholder host, and a link on any other host is ignored, so an unset endpoint finds nothing. `Share` → `Open PR Card` → `Copy GitHub Action YAML` gives the same file with the host already filled in. It needs no secrets and keeps one sticky comment up to date. Set `RUNGIST_REQUIRED` to `'true'` to fail pull requests that carry no link. A receipt whose record does not hash to the ID in its link is marked VOID.
 
 ## Share kit
 

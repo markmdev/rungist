@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { RunGistBundle } from '@rungist/core';
 import { dur, num, plural, sLabel } from '../lib/format.js';
 import { compaction } from '../lib/compaction.js';
-import { assetUrl, clipUrl } from '../lib/model.js';
+import { assetUrl, clipUrl, unpublishedPromptNote } from '../lib/model.js';
 import { chapters, factLine, promptChapters, recipeFacts, reportBlocks, when } from '../lib/recipe.js';
 import type { Chapter } from '../lib/recipe.js';
 import { Inline, Prose } from './Code.js';
@@ -42,7 +42,7 @@ function ChapterCard({ bundle, id: traceId, chapter, promptOnly, onSelectStep, o
             </div>
           </section>
         ) : chapter.promptState !== 'none' ? (
-          <p className="rcp-note">{chapter.promptState === 'continues' ? 'Same prompt. The agent keeps going to the next milestone.' : 'A new session starts here. The publisher did not publish this session’s prompt.'}</p>
+          <p className="rcp-note">{chapter.promptState === 'continues' ? 'Same prompt. The agent keeps going to the next milestone.' : unpublishedPromptNote(chapter.newSession, true)}</p>
         ) : null}
 
         {promptOnly && <p className="rcp-then"><span>Then the agent built</span><button type="button" id={`${id}-title`} onClick={() => onSelectStep(commit?.step ?? chapter.steps.at(-1)!)} title="Open this step in the timeline"><Inline text={chapter.headline} /></button></p>}

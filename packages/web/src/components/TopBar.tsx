@@ -21,7 +21,7 @@ export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen,
   const unread = proof?.images !== 'checking' && proof?.chain?.linkMatches !== false && !!proof?.images?.unread;
   const seal = !current || !proof || !done ? { cls: 'pending', label: 'Verifying…', mark: 'none' as const }
     : current.local ? { cls: 'pending', label: 'Local preview', mark: 'none' as const }
-    : proof.ok ? { cls: '', label: 'Verified unaltered', mark: 'check' as const }
+    : proof.ok ? { cls: '', label: 'Verified', mark: 'check' as const }
     : { cls: 'void', label: proof.chain!.brokenAt >= 0 ? `VOID · broken at ${sLabel(proof.chain!.brokenAt)}` : unread ? 'VOID · image unverified' : 'VOID · hash mismatch', mark: 'cross' as const };
   const act = (run: () => void) => () => { setMore(false); run(); };
   return (
@@ -48,7 +48,7 @@ export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen,
         <a className="navlink wide" href="/boards" aria-current={at === 'boards' ? 'page' : undefined} onClick={e => { e.preventDefault(); onBoards(); }}>Boards</a>
         <button className="btn wide" onClick={onImport}><Upload />Import</button>
         {onShare && <button className="btn wide sharebtn" aria-haspopup="dialog" onClick={onShare}><Share />Share</button>}
-        {current && <button className={`seal ${seal.cls}`} title={seal.cls === '' ? 'Your browser re-checked every step of this run against its link. Nothing was edited after it was published. Click to see the receipt.' : 'Open the receipt and re-check this run in your browser'} onClick={onSeal}><Mark size={22} digest={proof?.chain?.root} /><span className="lbl">{seal.label}</span></button>}
+        {current && <button className={`seal ${seal.cls}`} title={seal.cls === '' ? 'Your browser re-checked every step of this run against its link. Nothing was edited after it was published. Click to see the receipt.' : 'Open the receipt and re-check this run in your browser'} onClick={onSeal}><Mark size={22} digest={proof?.chain?.root} /><span className="lbl">{seal.label}{seal.mark === 'check' && <span className="wide"> unaltered</span>}</span></button>}
         <button className="more" aria-label="More actions" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore(!more)}><Dots /></button>
         {more && (
           <div className="actmenu" role="menu">
