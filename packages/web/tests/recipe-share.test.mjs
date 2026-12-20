@@ -4,6 +4,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { RecipeView } from '../dist/components/RecipeView.js';
 import { ShareKitModal } from '../dist/components/ShareKitModal.js';
+import { Stage } from '../dist/components/Stage.js';
+import { reel, units } from '../dist/lib/model.js';
+import { Player } from '../dist/lib/player.js';
 import { draft, readSession } from '../dist/lib/importer.js';
 import { agentLink, badgeMarkdown, callRows, chapters, factLine, postLength, promptChapters, receiptName, recipeFacts, reportBlocks, sharePost, stepLink, when } from '../dist/lib/recipe.js';
 import { sampleCodex } from '../dist/lib/samples.js';
@@ -66,6 +69,22 @@ await test('a build reads as chapters: a prompt opens one, a commit closes one, 
   assert.equal(third.prompt, undefined);
   assert.equal(third.report, 'Nothing was pushed.');
   assert.equal(third.checkpoint, undefined);
+});
+
+await test('Stage stops at unpublished prompts and session boundaries just like Recipe', () => {
+  const bundle = story(), { steps } = bundle;
+  const player = new Player(steps.map(units)), { calls } = reel(bundle);
+  const stage = step => text(renderToStaticMarkup(createElement(Stage, { bundle, calls, player, now: { step, call: 0, playing: false, speed: 1 } })));
+  assert.ok(stage(3).includes(steps[0].prompt));
+  assert.equal(chapters(bundle).at(-1).promptState, 'unpublished');
+  assert.ok(!stage(5).includes(steps[0].prompt), 'inherited the preceding session’s prompt');
+  steps[4].kind = 'milestone';
+  assert.equal(chapters(bundle).at(-1).promptState, 'none');
+  assert.ok(!stage(5).includes(steps[0].prompt), 'crossed a session boundary');
+  steps[2].kind = 'prompt';
+  assert.ok(!stage(3).includes(steps[0].prompt), 'skipped an unpublished prompt in the same session');
+  steps[2].prompt = '   ';
+  assert.match(stage(3), /No prompt is recorded/);
 });
 
 await test('a run with no commits still tells one chapter per prompt', async () => {
