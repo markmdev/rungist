@@ -188,6 +188,48 @@ await test('on a phone the selected inspector tab sits whole inside the tab stri
   assert.deepEqual(problems, []);
 });
 
+async function reviewForBoard(page, name) {
+  await page.getByRole('button', { name: 'New Board' }).click();
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByRole('button', { name: 'Create Board' }).click();
+  await page.getByRole('button', { name: 'Publish Run to Board' }).click();
+  await page.getByRole('button', { name: 'Load sample dirty Codex/Nexus log' }).click();
+  await page.getByRole('button', { name: 'Publish to board' }).click({ trial: true });
+}
+
+await test('switching a board import to unlisted survives preview', async t => {
+  const { page, problems } = await open(t, '/boards');
+  await reviewForBoard(page, 'Private review');
+  const destination = page.getByRole('combobox', { name: 'Publish to' });
+  await destination.selectOption({ label: 'Unlisted link only' });
+  await page.getByRole('button', { name: 'Preview in viewer' }).click();
+  await page.getByRole('button', { name: 'Back to publish' }).click();
+  assert.equal(await destination.inputValue(), '');
+  await page.getByRole('button', { name: 'Publish unlisted link' }).click();
+  await page.waitForURL(/\/t\/[a-z0-9-]+$/);
+  assert.deepEqual((await (await fetch(server.origin + '/api/boards/private-review')).json()).traces, []);
+  assert.deepEqual(problems, []);
+});
+
+await test('when the board disappears the publisher sees a live link, a board warning and a working Delete button', async t => {
+  const { page } = await open(t, '/boards');
+  await reviewForBoard(page, 'Launch week');
+  const put = env.BUCKET.put;
+  t.mock.method(env.BUCKET, 'put', async (...args) => {
+    const stored = await put(...args);
+    const removed = await fetch(server.origin + '/api/boards/launch-week', { method: 'DELETE', headers: { 'X-Admin-Token': env.ADMIN_TOKEN } });
+    assert.equal(removed.status, 204);
+    return stored;
+  });
+  await page.getByRole('button', { name: 'Publish to board' }).click();
+  await page.waitForURL(/\/t\/[a-z0-9-]+$/);
+  assert.match(await page.locator('.toast').innerText(), /published.*not added to the board/i);
+  const url = page.url();
+  await page.getByRole('button', { name: 'Delete trace' }).click();
+  await page.waitForURL(server.origin + '/');
+  assert.equal((await fetch(url + '.json')).status, 404);
+});
+
 await test('two steps citing one SHA show one commit in the listing, SVG and Recipe', async t => {
   const bundle = structuredClone(film);
   const commit = bundle.steps.find(step => step.commit).commit;

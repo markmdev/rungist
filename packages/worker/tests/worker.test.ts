@@ -335,6 +335,26 @@ await test('a run publishes straight onto a board with its key, and a wrong key 
   assert.equal(listed[0].run_count, 2);
 });
 
+await test('a board recreated mid-publish under the same slug does not receive the in-flight trace', async t => {
+  const { call, env } = init(t);
+  const spec = { name: 'Launch week', slug: 'launch-week' };
+  const board = await (await makeBoard(call, spec)).json();
+  const headers = { 'X-Board-Token': board.publishToken, 'X-Board-Slug': board.slug };
+  const put = env.BUCKET.put;
+  env.BUCKET.put = async (...args) => {
+    const stored = await put(...args);
+    assert.equal((await call('/api/boards/launch-week', { method: 'DELETE', headers })).status, 204);
+    assert.equal((await makeBoard(call, spec)).status, 201);
+    return stored;
+  };
+  const published = await post(call, await bundle(), headers);
+  assert.equal(published.status, 201);
+  const result = await published.json();
+  assert.equal(result.board, undefined);
+  assert.deepEqual((await (await call('/api/boards/launch-week')).json()).traces, []);
+  assert.equal((await call('/api/traces/' + result.id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + result.manageToken } })).status, 204);
+});
+
 await test('attach backfills facts for an earlier trace; detach, trace delete and board delete all authenticate and cascade', async t => {
   const { call, env, db } = init(t);
   const board = await (await makeBoard(call, { name: 'Review board', slug: 'review-board' })).json();

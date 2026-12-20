@@ -20,7 +20,7 @@ const invoke = (repo, ...args) => run(process.execPath, [bin, ...args], { cwd: r
 async function worker(t) {
   const { env, objects, db } = memory(), server = await listen(env);
   t.after(async () => { await server.close(); db.close(); });
-  return { origin: server.origin, objects };
+  return { origin: server.origin, objects, env };
 }
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 const jsonl = (path, rows) => writeFile(path, rows.map(x => JSON.stringify(x)).join('\n'));
@@ -207,6 +207,65 @@ await test('verify --github rejects a matching commit outside the claiming sessi
   b.provenance.stepHashes = await computeStepHashes(b.steps);
   await writeFile(file, canonicalJson(b));
   await assert.rejects(verify(), { code: 1, stderr: /outside-session/ });
+});
+
+async function disappearingBoard(t) {
+  const { origin, env } = await worker(t);
+  const made = await fetch(origin + '/api/boards', { method: 'POST', body: JSON.stringify({ name: 'Launch week' }) });
+  assert.equal(made.status, 201);
+  const { slug, publishToken } = await made.json(), path = origin + '/api/boards/' + slug;
+  const put = env.BUCKET.put;
+  env.BUCKET.put = async (key, ...args) => {
+    const stored = await put(key, ...args);
+    if (key.startsWith('traces/')) {
+      const deleted = await fetch(path, { method: 'DELETE', headers: { 'X-Board-Token': publishToken } });
+      assert.equal(deleted.status, 204);
+    }
+    return stored;
+  };
+  return { origin, path, args: ['--endpoint', origin, '--board', slug], options: { env: { ...process.env, RUNGIST_ADMIN_TOKEN: '', RUNGIST_BOARD_KEY: publishToken } } };
+}
+
+await test('when the board disappears during publish the CLI still prints a working link and management token', async t => {
+  const { repo, code } = await setup(t), { origin, path, args, options } = await disappearingBoard(t);
+  const result = await run(process.execPath, [bin, 'publish', code, ...args], { ...options, cwd: repo }).catch(error => error);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /published.*did not add it to the board/);
+  assert.equal((await fetch(path)).status, 404);
+  const token = result.stdout.match(/manageToken \(shown once\): (\S+)/)?.[1];
+  assert.ok(token, 'published trace has no management token in CLI output');
+  assert.ok(!result.stdout.includes('Board:') && !result.stderr.includes(token));
+  const url = result.stdout.split('\n').find(line => line.startsWith(origin + '/t/'));
+  assert.ok(url);
+  assert.equal((await fetch(url + '.json')).status, 200);
+  const removed = await fetch(origin + '/api/traces/' + url.split('/').at(-1), { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } });
+  assert.equal(removed.status, 204);
+  assert.equal((await fetch(url + '.json')).status, 404);
+});
+
+await test('when the board disappears during seeding the showcase reports only the published trace', async t => {
+  const { origin, path, args, options } = await disappearingBoard(t);
+  const result = await run(process.execPath, [seed, ...args], options).catch(error => error);
+  assert.equal((await fetch(path)).status, 404);
+  const url = result.stdout.split('\n').find(line => line.startsWith(origin + '/t/'));
+  assert.equal((await fetch(url + '.json')).status, 200);
+  assert.ok(!result.stdout.includes('On board'), 'claimed membership on a deleted board');
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /published.*did not add it to the board/);
+});
+
+await test('seeding an existing trace onto a board confirms membership, including on retry', async t => {
+  const { origin } = await worker(t);
+  const { slug, publishToken } = await (await fetch(origin + '/api/boards', { method: 'POST', body: JSON.stringify({ name: 'Launch week' }) })).json();
+  const args = [seed, '--endpoint', origin];
+  const first = await run(process.execPath, args);
+  const url = first.stdout.split('\n').find(line => line.startsWith(origin + '/t/'));
+  for (let i = 0; i < 2; i++) {
+    const result = await run(process.execPath, [...args, '--board', slug], { env: { ...process.env, RUNGIST_BOARD_KEY: publishToken } });
+    const { traces } = await (await fetch(origin + '/api/boards/' + slug)).json();
+    assert.deepEqual(traces.map(row => row.id), [url.split('/').at(-1)]);
+    assert.ok(result.stdout.includes('On board ' + slug));
+  }
 });
 
 await test('publish --board sends the board slug and key, accepts the key from the environment and refuses half a target', async t => {

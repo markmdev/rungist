@@ -56,16 +56,20 @@ export function Drop({ onSession }: { onSession: (session: Drafting) => void }) 
 
 const Side = ({ side, kind }: { side: ScrubSide; kind: 'del' | 'ins' }) => <span>{side.head}{kind === 'del' ? <del>{side.cut}</del> : <ins>{side.cut}</ins>}{side.tail}</span>;
 const OTHER = '\u0000other';
-interface ReviewProps { session: Drafting; board?: string; onReset: () => void; onPreview: (bundle: RunGistBundle) => void; onPublished: (trace: Published) => void }
-function Review({ session: drafting, board, onReset, onPreview, onPublished }: ReviewProps) {
+export type BoardSelection = string | BoardTarget;
+interface ReviewProps { drafting: Drafting; board: BoardSelection; onReset: () => void; onPreview: (bundle: RunGistBundle, board: BoardSelection) => void; onPublished: (trace: Published, boardRequested: boolean) => void }
+function Review({ drafting, board, onReset, onPreview, onPublished }: ReviewProps) {
   const { local } = drafting, [held] = useState(() => boardKeys.list());
   const state = useSyncExternalStore(drafting.subscribe, drafting.snapshot, drafting.snapshot), { title, summary, literals, prompt, basePrompt, result } = state;
   const [sending, setSending] = useState(false), [failure, setFailure] = useState<string>();
-  const [target, setTarget] = useState(() => !board ? '' : held.some(b => b.slug === board) ? board : OTHER), [slug, setSlug] = useState(board ?? ''), [key, setKey] = useState('');
+  const [selection, setSelection] = useState<BoardSelection>(() => typeof board === 'string' && board && !held.some(b => b.slug === board) ? { slug: board, key: '' } : board);
+  const target = typeof selection === 'string' ? selection : OTHER;
   const shown = result?.ok ? result.bundle : undefined, bundle = publishable(state), session = local.parsed.session;
   const shownPrompt = prompt ?? (result?.ok && result.promptStep >= 0 ? result.bundle.steps[result.promptStep].prompt ?? '' : '');
   const edited = prompt !== undefined && prompt !== basePrompt;
-  const typed = boardSlug(slug), onBoard: BoardTarget | undefined = target === '' ? undefined : target === OTHER ? (typed && BOARD_KEY.test(key.trim()) ? { slug: typed, key: key.trim() } : undefined) : held.find(b => b.slug === target);
+  const typed = typeof selection === 'string' ? undefined : boardSlug(selection.slug);
+  const onBoard = typeof selection === 'string' ? held.find(b => b.slug === selection)
+    : typed && BOARD_KEY.test(selection.key.trim()) ? { slug: typed, key: selection.key.trim() } : undefined;
   const ready = !!bundle && (target === '' || !!onBoard);
   const rows = shown ? scrubPreview(local, shown) : [];
   const publish = async () => {
@@ -79,7 +83,7 @@ function Review({ session: drafting, board, onReset, onPreview, onPublished }: R
       sent = attached.ok ? { ok: true, trace: { id, rootHash, board: onBoard.slug } } : attached;
     }
     setSending(false);
-    if (sent.ok) onPublished(sent.trace);
+    if (sent.ok) onPublished(sent.trace, !!onBoard);
     else setFailure(publishErrors[sent.code] ?? (sent.code === 'NETWORK' ? 'The server could not be reached. Nothing was published.' : `The server refused this run (${sent.code}). Nothing was published.`));
   };
   return <>
@@ -102,37 +106,37 @@ function Review({ session: drafting, board, onReset, onPreview, onPublished }: R
     </details>
     <p className="fine">{local.workspace ? 'Output from any command that named a path outside the session’s working folder is withheld. Your account name from that folder’s path and every email address are removed too.' : 'This log records no working folder, so every absolute path counts as outside the workspace: a command that names one is withheld. Key shapes, email addresses and your own values are removed too.'} A browser import has no repository, so it carries no git diffs or commits.</p>
     <label className="field"><span>Publish to</span>
-      <select value={target} onChange={e => setTarget(e.target.value)}>
+      <select value={target} onChange={e => setSelection(e.target.value === OTHER ? { slug: '', key: '' } : e.target.value)}>
         <option value="">Unlisted link only</option>
         {held.map(b => <option key={b.slug} value={b.slug}>Board · {b.name}</option>)}
         <option value={OTHER}>Another board…</option>
       </select>
     </label>
-    {target === OTHER && <div className="two">
-      <label className="field"><span>Board link or slug</span><input value={slug} spellCheck={false} placeholder="platform-team-q1" onChange={e => setSlug(e.target.value)} /></label>
-      <label className="field"><span>Publish key</span><input type="password" value={key} spellCheck={false} autoComplete="off" placeholder="rgb_…" onChange={e => setKey(e.target.value)} /></label>
+    {typeof selection !== 'string' && <div className="two">
+      <label className="field"><span>Board link or slug</span><input value={selection.slug} spellCheck={false} placeholder="platform-team-q1" onChange={e => setSelection({ ...selection, slug: e.target.value })} /></label>
+      <label className="field"><span>Publish key</span><input type="password" value={selection.key} spellCheck={false} autoComplete="off" placeholder="rgb_…" onChange={e => setSelection({ ...selection, key: e.target.value })} /></label>
     </div>}
     <div className="netline"><i />0 network requests so far{bundle ? ` · ${plural(bundle.steps.length, 'step')} sealed with a SHA-256 chain` : ''}</div>
     {failure && <p className="alert" role="alert">{failure}</p>}
     <div className="modal-f">
       <button className="btn" onClick={onReset}>Choose another file</button>
       <span className="row flush">
-        <button className="btn" disabled={!bundle} onClick={() => { const current = publishable(drafting.snapshot()); if (current) onPreview(current); }}>Preview in viewer</button>
+        <button className="btn" disabled={!bundle} onClick={() => { const current = publishable(drafting.snapshot()); if (current) onPreview(current, selection); }}>Preview in viewer</button>
         <button className="btn solid" disabled={!ready || sending} onClick={() => void publish()}>{sending ? 'Publishing…' : target === '' ? 'Publish unlisted link' : 'Publish to board'}</button>
       </span>
     </div>
   </>;
 }
 
-interface Props extends Omit<ReviewProps, 'session' | 'onReset'> { session: Drafting | undefined; onSession: (session: Drafting | undefined) => void; onClose: () => void; onCopy: (text: string, done: string) => void }
-export function ImportModal({ session, board, onSession, onClose, onPreview, onPublished, onCopy }: Props) {
+interface Props extends Pick<ReviewProps, 'onPreview' | 'onPublished'> { session: Drafting | undefined; board?: BoardSelection; onSession: (session: Drafting | undefined) => void; onClose: () => void; onCopy: (text: string, done: string) => void }
+export function ImportModal({ session, board = '', onSession, onClose, onPreview, onPublished, onCopy }: Props) {
   useDocumentEvent('keydown', e => { if (e.key === 'Escape') onClose(); });
   return (
     <div className="scrim" onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="import-title">
         <div className="modal-h"><h3 id="import-title">{session ? 'Review before publishing' : 'Import a session'}</h3><button className="x" aria-label="Close" onClick={onClose}><Cross /></button></div>
         <div className="modal-b">
-          {session ? <Review session={session} {...(board ? { board } : {})} onReset={() => onSession(undefined)} onPreview={onPreview} onPublished={onPublished} />
+          {session ? <Review drafting={session} board={board} onReset={() => onSession(undefined)} onPreview={onPreview} onPublished={onPublished} />
             : <><p>Drop a Codex <span className="mono">rollout-*.jsonl</span>, a Claude Code or Gemini CLI session, an Aider <span className="mono">.md</span> history or an OpenAI-style <span className="mono">.jsonl</span> log. You see exactly what would be published before anything leaves this tab.</p><Drop onSession={onSession} /><AgentCard startOpen={false} onCopy={onCopy} /></>}
         </div>
       </div>
