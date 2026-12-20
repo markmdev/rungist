@@ -1,4 +1,3 @@
-import { registerGithubClaims } from './github.js';
 import { MAX_ASSETS, MAX_BUNDLE_BYTES, MAX_DIFF_BYTES, MAX_STEPS, MAX_TOOL_IO_BYTES, MAX_VIDEO_BYTES, byteLength, detectMediaMeta, isVideo, maxAssetBytes } from './limits.js';
 import { canonicalJson, sha256, verifyBundleProvenance } from './provenance.js';
 import { scanTextForSecrets } from './redact.js';
@@ -71,6 +70,5 @@ export async function validateBundle(value: unknown, options: { expectedRootHash
     const bytes = await options.getAsset(descriptor.sha256, descriptor);
     if (!bytes || !await validateAssetBytes(descriptor, bytes)) return { ok: false, error: 'INVALID_ASSET' };
   }
-  registerGithubClaims(b);
   return { ok: true, bundle: b };
 }

@@ -4,7 +4,7 @@ import { cacheReadShare, digestRows, NEXUS_SHARE_LABEL, SEAL_EXTENT, sealGeometr
 
 // WHY: the Worker package exports only its entry, and this file runs from dist/tests, one level below the compiled module.
 const card = await import(new URL('../share-card.js', import.meta.url).href) as typeof import('../src/share-card.js');
-const { badgeText, cachedShare, escapeXml, renderBoardOgSvg, renderOgMetaTags, renderTraceBadgeSvg, renderTraceOgSvg, textWidth, traceCardFromRow, wrapWords } = card;
+const { badgeText, cachedShare, escapeXml, renderBoardOgSvg, renderTraceBadgeSvg, renderTraceOgSvg, textWidth, traceCardFromRow, wrapWords } = card;
 const board = { title: 'Fireworks Buildathon', traces: 12, verified: 12, nexusFreshInputTokens: 554_172, nexusCacheReadTokens: 18_509_025, digest: 'c5f0ce250bdae711a0b98fd1586da0033ff43bd40c70fcde8e3f7cf9afcb45db' };
 
 const selfBuild = { title: 'RunGist — Self-build on Fireworks Nexus Auto', rootHash: 'b4033cd81a57a4fe'.padEnd(64, '0'), steps: 19, commits: 4, checkpoints: 3, freshInputTokens: 179_011, cacheReadTokens: 4_362_613, nexus: true };
@@ -172,19 +172,6 @@ await test('the board card states the same Nexus cache share, under the same lab
   assert.ok(renderBoardOgSvg({ ...board, title: 'New', traces: 0, verified: 0 }).includes('>0<'));
   assert.ok(renderBoardOgSvg({ ...board, title: 'Over', traces: 3, verified: 7 }).includes('3 runs, 3 verified'));
   assert.notEqual(renderBoardOgSvg({ ...board, digest: 'ab'.repeat(32) }).match(/<path id="seal-a" d="([^"]+)"/)?.[1], whole.match(/<path id="seal-a" d="([^"]+)"/)?.[1]);
-});
-
-await test('meta tags are escaped and pick the large card only when an image is given', () => {
-  const tags = renderOgMetaTags({ title: 'Build "it" <now>', description: 'A & B\nnext line', url: 'https://rungist.example.test/t/x-0123456789abcdef', imageUrl: 'https://rungist.example.test/a/abc', imageWidth: 1440, imageHeight: 900, imageAlt: 'The app' });
-  assert.ok(tags.includes('<meta property="og:title" content="Build &quot;it&quot; &lt;now&gt;">'));
-  assert.ok(tags.includes('<meta property="og:description" content="A &amp; B next line">'));
-  assert.ok(tags.includes('<meta name="twitter:card" content="summary_large_image">'));
-  assert.ok(tags.includes('<meta property="og:image:width" content="1440">'));
-  assert.ok(tags.includes('<meta name="twitter:image:alt" content="The app">'));
-  for (const line of tags.split('\n')) assert.match(line, /^<meta (?:property|name)="[a-z:_]+" content="[^"<>]*">$/);
-  const bare = renderOgMetaTags({ title: 'T', description: 'D', url: 'https://rungist.example.test/b/team' });
-  assert.ok(bare.includes('<meta name="twitter:card" content="summary">'));
-  assert.doesNotMatch(bare, /image/);
 });
 
 await test('a stored trace row maps onto the card without inventing a provider', () => {

@@ -100,7 +100,3 @@ export const sourceLabel: Record<NonNullable<RunStep['changes']>['source'], stri
 export function recovered(bundle: RunGistBundle): { step: number; call: ToolCall }[] {
   return bundle.steps.flatMap((s, step) => s.tools.filter(failed).map(call => ({ step, call })));
 }
-export function repoOwner(bundle: RunGistBundle): string | undefined {
-  const url = safeRepoUrl(bundle.sessions.find(s => s.repo)?.repo?.url);
-  return url ? new URL(url).pathname.split('/').filter(Boolean)[0] : undefined;
-}

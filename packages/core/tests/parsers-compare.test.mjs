@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import aiderHistory from './fixtures/session-aider.mjs';
-import { computeStepHashes, newReport, redactBundle, UNTRUSTED_HEADER, validateBundle } from '../dist/index.js';
+import { computeStepHashes, newReport, redactBundle, summarizeNexusTelemetry, validateBundle } from '../dist/index.js';
 import { detectSessionFormat, parseAnySession, SessionParseError } from '../dist/parsers/auto.js';
-import { compareTraces, renderComparisonMarkdown, summarizeNexusTelemetry } from '../dist/compare.js';
 import { auditAndScrubText, referencesOutsidePath, scanTraceForLeaks, scrubForPublisher } from '../dist/privacy-audit.js';
 
 const load = async name => name === 'aider.md' ? aiderHistory : readFile(new URL('./fixtures/session-' + name, import.meta.url), 'utf8');
@@ -65,11 +64,9 @@ test('Aider tracks prompt continuations, edits, commit hints and rounded display
   assert.deepEqual(final.messages, ['The test suite covers the new limit.']);
   assert.deepEqual(p.usageReports[0], { step: 1, sent: '1,300', received: '45', cacheWrite: '120', cacheHit: '850', messageCostUsd: '0.012', sessionCostUsd: '0.014' });
   assert.equal(p.usageReports[1].sent, '2.3k');
-  const diff = compareTraces(trace(p), trace(p));
-  assert.equal(diff.tokens.calls.a, null);
-  assert.equal(diff.tokens.cacheReadTokens.a, null);
-  assert.equal(diff.tokens.outputTokens.a, 64);
-  assert.equal(diff.workflow.durationSeconds.a, null);
+  assert.ok(p.session.unreportedUsage.includes('calls'));
+  assert.ok(p.session.unreportedUsage.includes('cacheReadTokens'));
+  assert.equal(p.session.usage.outputTokens, 64);
 });
 test('Aider retains unconfirmed changes only as proposals and accepts an explicit clock offset', async () => {
   const raw = (await load('aider.md')).replace('> Applied edit to src/retry.ts', '> Skipped edit');
@@ -132,7 +129,7 @@ test('Gemini transcript summary is counted once and leaves absent call counts un
   assert.equal(p.steps[0].prompt, 'Run checks');
   assert.deepEqual(p.steps[0].messages, ['Done']);
   assert.equal(p.session.usage.freshInputTokens, 20);
-  assert.equal(compareTraces(trace(p), trace()).tokens.calls.a, null);
+  assert.ok(p.session.unreportedUsage.includes('calls'));
 });
 test('OpenAI-compatible JSONL folds repeated conversation history and pairs tool results once', async () => {
   const p = await fixture('nexus.jsonl');
@@ -152,12 +149,8 @@ test('separate request and response envelopes carry native creation time and do 
   assert.equal(p.session.requestedModel, 'example');
   assert.deepEqual(p.session.reportedModels, ['example-actual']);
   assert.equal(p.session.startedAt, new Date(1772618400 * 1000).toISOString());
-  const d = compareTraces(trace(p), trace(p));
-  assert.equal(d.tokens.inputTokens.a, 137);
-  assert.equal(d.tokens.freshInputTokens.a, null);
-  assert.equal(d.tokens.cacheReadTokens.a, null);
-  assert.equal(d.tokens.reasoningTokens.a, null);
-  assert.equal(d.tokens.callsPerCommit.delta, null);
+  assert.equal(p.session.inputTokens, 137);
+  for (const key of ['freshInputTokens', 'cacheReadTokens', 'reasoningTokens']) assert.ok(p.session.unreportedUsage.includes(key));
 });
 test('generic records dedupe duplicate IDs, leave missing components unknown across the whole run and preserve explicit zero', async () => {
   const one = completion('single', { prompt_tokens: 60, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens: 0 });
@@ -165,11 +158,9 @@ test('generic records dedupe duplicate IDs, leave missing components unknown acr
   assert.equal(p.session.usage.calls, 1);
   assert.equal(p.dropped[0].rule, 'duplicate-response');
   const more = await imported(completion('partial', undefined));
-  const d = compareTraces(trace(p), trace(p, more));
-  assert.deepEqual(d.tokens.cacheReadPercent, { a: 0, b: null, delta: null });
-  assert.deepEqual(d.tokens.outputTokens, { a: 0, b: null, delta: null });
-  assert.equal(d.tokens.calls.delta, 1);
-  assert.equal(summarizeNexusTelemetry(trace(p, more)).cacheReadTokens, null);
+  const oneRun = summarizeNexusTelemetry(trace(p)), both = summarizeNexusTelemetry(trace(p, more));
+  assert.deepEqual([oneRun.cacheReadPercent, oneRun.outputTokens, oneRun.calls], [0, 0, 1]);
+  assert.deepEqual([both.cacheReadPercent, both.cacheReadTokens, both.outputTokens, both.calls], [null, null, null, 2]);
 });
 test('a response-only Nexus log carries a reported model without pretending to know its requested or routed model', async () => {
   const parsed = await imported({ model: 'nexus/auto', provider: 'fireworks-ai', created: 1772618400,
@@ -196,12 +187,12 @@ test('UTF-8 BOM does not lose the provider, opening record or original hash', as
 test('native incomplete telemetry has no synthetic cache, reasoning or call counts', async () => {
   const raw = (await load('codex.jsonl')).replaceAll('"cached_input_tokens":150,', '').replaceAll(',"reasoning_output_tokens":4', '');
   const a = await parseAnySession(raw), b = await imported({ type: 'user', timestamp: at, message: { content: 'task' } });
-  const diff = compareTraces(trace(a), trace(b));
-  assert.equal(diff.tokens.inputTokens.a, 200);
-  assert.equal(diff.tokens.freshInputTokens.a, null);
-  assert.equal(diff.tokens.reasoningTokens.a, null);
-  assert.equal(diff.tokens.calls.b, null);
-  assert.equal(diff.tokens.cacheReadPercent.delta, null);
+  const summary = summarizeNexusTelemetry(trace(a));
+  assert.equal(summary.inputTokens, 200);
+  assert.equal(summary.freshInputTokens, null);
+  assert.equal(summary.reasoningTokens, null);
+  assert.equal(summary.cacheReadPercent, null);
+  assert.ok(b.session.unreportedUsage.includes('calls'));
 });
 test('titles never expose commands or half a word at the clipping point', async () => {
   const p = await imported({ timestamp: at, messages: [
@@ -271,65 +262,6 @@ test('Nexus totals use the whole input denominator, exclude unrelated sessions a
   const noNexus = summarizeNexusTelemetry(trace(other));
   assert.equal(noNexus.sessionCount, 0);
   assert.equal(noNexus.calls, null);
-});
-test('comparison counts distinct commits, files and tools, elapsed time, and explicit de-slop requests', async () => {
-  const a = trace(await fixture('claude.jsonl')), b = trace(await fixture('codex.jsonl'), await fixture('nexus.jsonl'));
-  const commit = chr => ({ sha: chr.repeat(40), committedAt: at, message: 'Add retries' });
-  a.steps[0].commit = commit('a');
-  b.steps[1].commit = commit('b');
-  b.steps[2].commit = commit('b');
-  b.steps[4].commit = commit('c');
-  const file = path => ({ path, status: 'modified', additions: 1, deletions: 0 });
-  b.steps[2].changes = { source: 'git', files: [file('b.ts'), file('a.ts')] };
-  b.steps[4].changes = { source: 'git', files: [file('a.ts')] };
-  const before = JSON.stringify([a,b]), d = compareTraces(a, b);
-  assert.equal(JSON.stringify([a,b]), before);
-  assert.deepEqual(d, compareTraces(structuredClone(a), structuredClone(b)));
-  assert.deepEqual(d.tokens.freshInputTokens, { a: 100, b: 450, delta: 350 });
-  assert.deepEqual(d.tokens.cacheReadTokens, { a: 100, b: 550, delta: 450 });
-  assert.deepEqual(d.tokens.cacheReadPercent, { a: 50, b: 55, delta: 5 });
-  assert.deepEqual(d.tokens.outputTokens, { a: 30, b: 100, delta: 70 });
-  assert.deepEqual(d.tokens.reasoningTokens, { a: 0, b: 20, delta: 20 });
-  assert.deepEqual(d.tokens.callsPerCommit, { a: 1, b: 2, delta: 1 });
-  assert.deepEqual(d.workflow.durationSeconds, { a: 20, b: 68, delta: 48 });
-  assert.deepEqual(d.workflow.steps, { a: 1, b: 5, delta: 4 });
-  assert.deepEqual(d.workflow.commits, { a: 1, b: 2, delta: 1 });
-  assert.deepEqual(d.workflow.filesTouched, { a: 1, b: 2, delta: 1 });
-  assert.deepEqual(d.workflow.filesAdded, ['a.ts', 'b.ts']);
-  assert.deepEqual(d.workflow.filesRemoved, ['src/retry.ts']);
-  assert.deepEqual(d.workflow.toolsRemoved, ['Edit']);
-  assert.deepEqual(d.workflow.toolsAdded, ['exec_command']);
-  assert.equal(d.workflow.uniqueTools.b, 1);
-  assert.equal(d.prompts.sameFirst, true);
-  assert.equal(d.prompts.shared, 1);
-  assert.equal(d.prompts.overlapPercent, 50);
-  assert.equal(d.prompts.count.delta, 2);
-  assert.equal(d.prompts.deSlopIterations.delta, 1);
-  const md = renderComparisonMarkdown(d);
-  assert.ok(md.startsWith(UNTRUSTED_HEADER));
-  assert.match(md, /Cache share of input \| 50% \| 55% \| \+5 pp/);
-  assert.match(md, /Files only in B\n\n- a.ts\n- b.ts/);
-});
-test('counts a recorded read once and ignores unconfirmed, withheld and failed file operations', async () => {
-  const p = await imported({ timestamp: at, messages: [{ role: 'model', toolCalls: [
-    { name: 'read_file', args: { path: 'src/index.ts' }, result: 'file contents' },
-    { name: 'read_file', args: { path: 'src/index.ts' }, result: 'same file' },
-    { name: 'edit_file', args: { path: 'unconfirmed.ts' } },
-    { name: 'read_file', args: { path: 'unreadable.ts' }, exitCode: 1, result: 'failed' },
-    { name: 'read_file', args: { path: '/private/outside.txt' }, result: 'withheld' },
-  ] }] });
-  const d = compareTraces(trace(), trace(p));
-  assert.deepEqual(d.workflow.filesAdded, ['src/index.ts']);
-  assert.equal(d.workflow.filesTouched.b, 1);
-});
-test('Markdown protects readers against raw markup, controls and unredacted prompts', async () => {
-  const a = trace(await fixture('claude.jsonl'));
-  a.steps[0].prompt = 'alex.tester@example.test | text\n# Spoofed heading <img> \x1b[31m';
-  const d = compareTraces(a, trace());
-  assert.equal(d.prompts.sameFirst, null);
-  assert.equal(d.tokens.calls.delta, null);
-  const md = renderComparisonMarkdown(d);
-  assert.doesNotMatch(md, /\n# Spoofed|<img>|\x1b|alex\.tester|NaN|Infinity/);
 });
 
 const home = ['', 'Users', 'sampledev'].join('/');

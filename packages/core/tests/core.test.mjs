@@ -149,7 +149,7 @@ await test('tool byte limits preserve UTF-8 and strict validation rejects withhe
 });
 
 await test('GitHub anchoring uses the claiming session and includes both grace-period boundaries', async () => {
-  const { githubCommitStatus, githubCommitMatches } = await import('../dist/index.js');
+  const { githubCommitStatus } = await import('../dist/index.js');
   const b = await bundle();
   const session = { ...b.sessions[0], startedAt: at(0), endedAt: at(10) };
   b.sessions.push(session);
@@ -166,19 +166,8 @@ await test('GitHub anchoring uses the claiming session and includes both grace-p
   assert.equal(githubCommitStatus(github(at(0)), step, b), 'mismatch');
   assert.equal(githubCommitStatus(null, step, b), 'mismatch');
   b.sessions[0].startedAt = b.sessions[0].endedAt = commit.committedAt;
-  b.sessions.forEach(s => { s.repo = { url: 'https://github.com/example/demo', branch: 'main', startCommit: commit.sha }; });
-  b.provenance.stepHashes = await computeStepHashes(b.steps);
-  assert.equal((await validateBundle(b)).ok, true);
-  assert.equal(githubCommitMatches(github(commit.committedAt), commit), false);
   b.steps[0].commit = { ...commit };
-  delete step.commit;
-  b.provenance.stepHashes = await computeStepHashes(b.steps);
-  assert.equal((await validateBundle(b)).ok, true);
-  assert.equal(githubCommitMatches(github(commit.committedAt), b.steps[0].commit), true);
-  step.commit = commit;
-  b.provenance.stepHashes = await computeStepHashes(b.steps);
-  assert.equal((await validateBundle(b)).ok, true);
-  assert.equal(githubCommitMatches(github(commit.committedAt), b.steps[0].commit), false);
+  assert.equal(githubCommitStatus(github(commit.committedAt), step, b), 'outside-session');
   assert.equal(githubCommitStatus(github(commit.committedAt), b.steps[0], b), 'verified');
 });
 

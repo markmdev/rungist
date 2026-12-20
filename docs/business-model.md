@@ -68,7 +68,7 @@ Each part of the product does one job in that loop:
 
 ## Costs
 
-A trace is a JSON document capped at 1.5 MB and up to 24 images capped at 1 MB each, stored once in object storage and served from the edge. Verification runs in the reader's browser, so reading a trace costs us a static fetch. There is no model inference anywhere in the product. That is what lets the free tier stay free.
+A trace contains up to 1.5 MB of JSON and up to 24 media files. Each image can be up to 1 MiB and each MP4 clip up to 8 MiB. We store identical files once and serve them from the edge. Verification runs in the reader's browser. Storage and delivery drive costs, especially for video. RunGist runs no model inference.
 
 ## What we would need to be wrong about
 
