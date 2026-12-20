@@ -9,6 +9,7 @@ import { Inline, Prose } from './Code.js';
 import { CopyButton } from './CopyButton.js';
 import { Clip } from './Clip.js';
 import { CompactionRail } from './Compaction.js';
+import { SiteFooter } from './DocPage.js';
 import { Split } from './icons.js';
 
 const capturedBy = { agent: 'captured by the agent', 'rungist-checkpoint': 'captured with rungist checkpoint', backfill: 'rendered later from the commit' } as const;
@@ -118,6 +119,7 @@ export function RecipeView({ bundle, id, onSelectStep, onOpenCompare, onOpenShar
             {onOpenShare && <button type="button" className="btn" onClick={onOpenShare}>Share this build</button>}
           </div>
         </footer>
+        <SiteFooter />
       </div>
     </main>
   );

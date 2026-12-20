@@ -188,13 +188,13 @@ await test('on a phone the selected inspector tab sits whole inside the tab stri
   assert.deepEqual(problems, []);
 });
 
-await test('a blocked clipboard returns focus to Copy prompt', async t => {
+await test('a blocked clipboard returns focus to Copy agent prompt', async t => {
   const { page, problems } = await open(t, '/');
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined });
     document.execCommand = () => false;
   });
-  const copy = page.getByRole('button', { name: 'Copy prompt' });
+  const copy = page.getByRole('button', { name: 'Copy agent prompt' });
   await copy.focus();
   await page.keyboard.press('Enter');
   await page.getByText('Copy was blocked by the browser').waitFor();
@@ -328,6 +328,50 @@ await test('both ways into the Gallery list every featured run, and a card opens
   await page.locator('.gal a.gcard[aria-current=page]').click();
   await page.locator('main.stage').waitFor();
   assert.equal(new URL(page.url()).pathname, `/t/${ids[1]}`);
+  assert.deepEqual(problems, []);
+});
+
+await test('the entry row fits five featured runs with no sideways overflow on a laptop, a small window and a phone', async t => {
+  for (const title of ['Orbital Ricochet: A sunlit ceramic arcade game in three prompts', 'Site2API: Browser workflow compiler on Fireworks Nexus Auto', 'RunGist web viewer: Claude Code UI polish pass']) {
+    const published = await fetch(server.origin + '/api/traces', { method: 'POST', headers: { 'X-Admin-Token': env.ADMIN_TOKEN, 'CF-Connecting-IP': '192.0.2.61' }, body: canonicalJson({ ...structuredClone(film), title }) });
+    assert.equal(published.status, 201);
+  }
+  const { traces } = await (await fetch(server.origin + '/api/traces')).json();
+  assert.ok(traces.length >= 5);
+  for (const device of [DESKTOP, { viewport: { width: 1100, height: 800 } }, PHONE]) {
+    const { page, problems } = await open(t, '/', device);
+    await page.locator('.flag-runs li').nth(4).waitFor();
+    assert.equal(await page.locator('.flag h1').innerText(), 'Show how you cooked it.');
+    assert.equal(await page.locator('.static').count(), 0);
+    const fit = await page.evaluate(() => {
+      const shelf = document.querySelector('.flag-runs'), box = shelf.getBoundingClientRect(), flag = document.querySelector('.flag');
+      return { page: document.documentElement.scrollWidth - innerWidth, flag: flag.scrollWidth - flag.clientWidth, shelf: shelf.scrollWidth - shelf.clientWidth, left: box.left, right: innerWidth - box.right, chips: shelf.querySelectorAll('li').length };
+    });
+    assert.deepEqual(fit, { page: 0, flag: 0, shelf: 0, left: fit.left, right: fit.right, chips: 5 }, `${device.viewport.width}px wide`);
+    assert.ok(fit.left >= 0 && fit.right >= 0, 'the shelf runs off the screen');
+    if (device !== PHONE) {
+      const chips = await page.locator('.flag-runs li').evaluateAll(items => items.map(item => { const r = item.getBoundingClientRect(); return [r.left, r.right]; }));
+      const shelf = await page.locator('.flag-runs').boundingBox();
+      for (const [left, right] of chips) assert.ok(left >= shelf.x - 0.5 && right <= shelf.x + shelf.width + 0.5, 'a run chip is cut off');
+    }
+    assert.deepEqual(problems, []);
+  }
+});
+
+await test('the home page opens the gallery from its second button, and the footer reaches About with its words', async t => {
+  const { page, problems } = await open(t, '/');
+  await page.getByRole('button', { name: 'Drop a session log' }).waitFor();
+  await page.getByRole('button', { name: 'Browse the gallery' }).click();
+  const { traces } = await (await fetch(server.origin + '/api/traces')).json();
+  assert.equal(await page.locator('.gal a.gcard').count(), traces.length);
+  assert.match(await page.locator('.gal .gtag').first().innerText(), /^01 · \S/);
+  await page.locator('.foot').getByRole('link', { name: 'About' }).click();
+  await page.waitForURL(url => url.pathname === '/about');
+  await page.locator('.doc h1').waitFor();
+  assert.equal(await page.locator('.doc h1').innerText(), 'About HowICooked');
+  assert.equal(await page.title(), 'About HowICooked · HowICooked');
+  assert.deepEqual(await page.locator('.foot a').evaluateAll(links => links.map(a => a.getAttribute('href')).slice(0, 4)), ['/about', '/privacy', '/contact', '/llms.txt']);
+  assert.equal(await page.locator('link[rel=alternate][type="text/markdown"]').getAttribute('href'), '/llms.txt');
   assert.deepEqual(problems, []);
 });
 

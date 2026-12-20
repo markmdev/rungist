@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { sealGeometry } from '@rungist/core';
 import { Clip } from '../dist/components/Clip.js';
 import { CompactionRail } from '../dist/components/Compaction.js';
-import { Flagships, Gallery, flagshipFacts, shortTitle } from '../dist/components/Flagships.js';
+import { Flagships, Gallery, flagshipFacts, medium, shortTitle } from '../dist/components/Flagships.js';
 import { RecipeView } from '../dist/components/RecipeView.js';
 import { Mark, Rosette } from '../dist/components/Rosette.js';
 import { Stage } from '../dist/components/Stage.js';
@@ -119,23 +119,32 @@ await test('the live seal is the same rosette as the card, drawn without inline 
   assert.doesNotMatch(mark, /style=|<rect[^>]*rx=/);
 });
 
-await test('the entry row says what the product does, offers to share a log and switches between at most three real runs', () => {
+await test('the entry row says what the product does, offers a log drop and the gallery, and switches between at most five real runs', () => {
   const run = (id, title, extra = {}) => ({ id, title, summary: '', root_hash: ROOT, step_count: 28, commit_count: 4, checkpoint_count: 2, primary_asset: POSTER, nexus_fresh_input_tokens: null, nexus_cache_read_tokens: null, ...extra });
   const runs = [run('film-0123456789abcdef', 'Astra Launch Video Cook — storyboard to master', { step_count: 6, commit_count: 3, checkpoint_count: 3 }), run('site-0123456789abcdef', 'Site2API — Browser workflow compiler', { nexus_fresh_input_tokens: 375_161, nexus_cache_read_tokens: 14_146_412 }), run('self-0123456789abcdef', 'RunGist — Self-build on Fireworks Nexus Auto', { step_count: 19, nexus_fresh_input_tokens: 179_011, nexus_cache_read_tokens: 4_362_613, primary_asset: null }), run('more-0123456789abcdef', 'A fourth run')];
   const html = renderToStaticMarkup(createElement(Flagships, { featured: runs, current: runs[1].id, onOpen() {}, onImport() {}, onBoards() {}, onGallery() {} }));
   assert.match(html, /^<section class="flag" aria-label="What HowICooked does">/);
-  assert.match(html, /<h1>AI demos look fake\. Show the recipe\.<\/h1><p>Turn any Codex, Claude Code or Fireworks Nexus agent log into a shareable, verified build recipe: [^<]+<\/p>/);
-  assert.match(html, /<button class="btn solid">.*Share your own log<\/button><a class="btn" href="\/boards">Proof Boards<\/a>/);
+  assert.match(html, /<h1>Show how you <em>cooked<\/em> it\.<\/h1><p>Drop in a Codex, Claude Code or Fireworks Nexus log\. HowICooked publishes the prompts, diffs and visual checkpoints, [^<]+<\/p>/);
+  assert.match(html, /<button class="btn solid">.*Drop a session log<\/button><button class="btn">Browse the gallery<\/button><a class="btn" href="\/boards">Proof Boards<\/a>/);
   assert.match(html, /<nav class="flag-runs" aria-label="Featured runs"><h2><button type="button">Explore all 4 live recipes<span aria-hidden="true"> →<\/span><\/button><\/h2>/);
-  assert.deepEqual([...html.matchAll(/<a href="(\/t\/[^"]+)"/g)].map(m => m[1]), runs.slice(0, 3).map(r => `/t/${r.id}`));
+  const links = markup => [...markup.matchAll(/<a href="(\/t\/[^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(links(html), runs.map(r => `/t/${r.id}`));
+  const seven = Array.from({ length: 7 }, (_, n) => run(`run${n}-0123456789abcdef`, `Run ${n}`));
+  const crowded = renderToStaticMarkup(createElement(Flagships, { featured: seven, current: seven[6].id, onOpen() {}, onImport() {}, onBoards() {}, onGallery() {} }));
+  assert.deepEqual(links(crowded), seven.slice(0, 5).map(r => `/t/${r.id}`));
+  assert.match(crowded, /Explore all 7 live recipes/);
+  assert.deepEqual([...html.matchAll(/<i>([^<]+)<\/i>/g)].map(m => m[1]), ['01 · Film', '02 · Compiler', '03 · Self-build', '04 · Build']);
+  assert.equal(medium({ title: 'Orbital Ricochet: a sunlit ceramic arcade game', summary: '' }), 'Game');
+  assert.equal(medium({ title: 'Untitled', summary: 'A landing page website rebuilt in one pass' }), 'Website');
+  assert.equal(medium({ title: 'Untitled', summary: '' }), 'Build');
   assert.equal(html.split('aria-current="page"').length, 2);
   assert.match(html, /<a href="\/t\/site-0123456789abcdef" aria-current="page"/);
-  assert.equal(html.split('<img').length - 1, 2);
+  assert.equal(html.split('<img').length - 1, 3);
   assert.deepEqual([...html.matchAll(/<b>([^<]+)<\/b><small>([^<]+)<\/small>/g)].map(m => [m[1], m[2]]), [
-    ['Astra Launch Video Cook', '6 steps · 3 commits · 3 checkpoints'], ['Site2API', 'Fireworks Nexus · 97.4% cached · 28 steps · 4 commits'], ['RunGist', 'Fireworks Nexus · 96.1% cached · 19 steps · 4 commits'],
+    ['Astra Launch Video Cook', '6 steps · 3 commits · 3 checkpoints'], ['Site2API', 'Fireworks Nexus · 97.4% cached · 28 steps · 4 commits'], ['RunGist', 'Fireworks Nexus · 96.1% cached · 19 steps · 4 commits'], ['A fourth run', '28 steps · 4 commits · 2 checkpoints'],
   ]);
   assert.equal(html.split('<p>').length, 2);
-  assert.equal(html.split('<button').length, 3);
+  assert.equal(html.split('<button').length, 4);
   const gallery = renderToStaticMarkup(createElement(Gallery, { featured: runs, current: runs[1].id, onOpen() {} }));
   assert.deepEqual([...gallery.matchAll(/<a class="gcard" href="([^"]+)"/g)].map(m => m[1]), runs.map(r => `/t/${r.id}`));
   assert.equal(gallery.split('aria-current="page"').length, 2);

@@ -3,17 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#FAF9F6">
+  <meta name="theme-color" content="#F7F5EE">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <title>HowICooked: AI demos look fake. Show the recipe.</title>
-  <meta name="description" content="Turn any Codex, Claude Code or Fireworks Nexus agent log into a shareable, verified build recipe: real prompts, visual checkpoints, secrets scrubbed on your machine.">
+  <link rel="alternate" type="text/markdown" href="/llms.txt">
+  <title>HowICooked: show how you cooked it</title>
+  <meta name="description" content="Drop in a Codex, Claude Code or Fireworks Nexus log. HowICooked publishes the prompts, diffs and visual checkpoints, scrubbed on your machine and re-hashed in every reader’s browser.">
   <!-- RUNGIST_METADATA -->
 </head>
 <body>
-  <noscript>
-    <p>HowICooked needs JavaScript to draw the timeline. The published record is still readable without it.</p>
-    <!-- RUNGIST_TRACE_LINKS -->
-  </noscript>
+  <div id="root"><!-- RUNGIST_STATIC_CONTENT --></div>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

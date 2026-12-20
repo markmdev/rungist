@@ -1,6 +1,8 @@
-import { canonicalJson, detectMediaMeta, isVideo, makeTraceId, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, MAX_VIDEO_BYTES, maxAssetBytes, renderMarkdown, scanTraceForLeaks, sha256, traceFacts, validateBundle } from '@rungist/core';
+import { canonicalJson, detectMediaMeta, isSitePage, isVideo, makeTraceId, MAX_BUNDLE_BYTES, MAX_GLOBAL_R2_BYTES, MAX_VIDEO_BYTES, maxAssetBytes, renderMarkdown, scanTraceForLeaks, sha256, SITE, SITE_PAGES, traceFacts, validateBundle } from '@rungist/core';
 import type { Asset, RunGistBundle } from '@rungist/core';
-import { attachStatement, BOARD_SLUG, boardApi, boardCard, boardMeta, factColumns, publishTarget, TRACE_COLUMNS } from './boards.js';
+import { AGENT_LINKS, agentRoute, boardMarkdown, boardRuns, llmsText, markdown, missingMarkdown, pageMarkdown, siteFacts, staticMain, structuredData, wantsMarkdown } from './agents.js';
+import type { StaticPage } from './agents.js';
+import { attachStatement, BOARD_SLUG, boardApi, boardCard, factColumns, publishTarget, TRACE_COLUMNS } from './boards.js';
 import { admin, allowed, byteRange, checkLength, decodeJson, equalHashes, fail, json, readBytes, RequestError, SAFE_HEADERS } from './http.js';
 import { INSTALL_SCRIPT } from './install.js';
 import type { Env, ObjectMetadata } from './platform.js';
@@ -20,7 +22,7 @@ const svg = (method: string, body: string): Response => new Response(method === 
 const purging = (key: string) => `purging/${key}`;
 
 interface TraceRow { id: string; title: string; summary: string; primary_asset: string | null; listed: number }
-interface PageMeta { title: string; description: string; image?: string; indexed: boolean; links?: string }
+interface PageMeta { title: string; description: string; image?: string; indexed: boolean; home?: true }
 async function claim(env: Env, key: string, bytes: number): Promise<void> {
   const result = await env.DB.prepare(`INSERT INTO storage_objects (object_key, bytes)
     SELECT ?, ? FROM storage_usage WHERE id = 1 AND total_bytes <= ?
@@ -143,9 +145,9 @@ async function media(request: Request, env: Env, id: string, hash: string): Prom
 const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 function traceMeta(trace: TraceRow, url: URL): PageMeta {
   const image = trace.primary_asset && new RegExp(`^${HASH}$`).test(trace.primary_asset) ? `${url.origin}/a/${trace.primary_asset}` : undefined;
-  return { title: trace.title, description: trace.summary, ...(image ? { image } : {}), indexed: trace.listed === 1, links: `<p><a href="/t/${trace.id}.json">JSON</a> · <a href="/t/${trace.id}.md">Markdown</a></p>` };
+  return { title: trace.title, description: trace.summary, ...(image ? { image } : {}), indexed: trace.listed === 1 };
 }
-async function page(request: Request, url: URL, env: Env, meta?: PageMeta, status = 200): Promise<Response> {
+async function page(request: Request, url: URL, env: Env, view: StaticPage, meta?: PageMeta, status = 200): Promise<Response> {
   const asset = await env.ASSETS.fetch(new Request(new URL('/index.html', url), { method: 'GET' }));
   if (!asset.ok) return fail(503, 'PAGE_UNAVAILABLE');
   let html = await asset.text();
@@ -157,14 +159,17 @@ async function page(request: Request, url: URL, env: Env, meta?: PageMeta, statu
       `<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">`,
       `<meta name="twitter:title" content="${title}">`, `<meta name="twitter:description" content="${summary}">`,
       ...(image ? [`<meta name="twitter:image" content="${image}">`] : []),
-      ...(meta.indexed ? [] : ['<meta name="robots" content="noindex">']),
+      ...(meta.indexed ? [`<link rel="canonical" href="${escapeHtml(url.origin + url.pathname)}">`] : ['<meta name="robots" content="noindex">']),
+      ...(meta.home ? ['<meta property="og:type" content="website">', `<meta property="og:url" content="${escapeHtml(url.origin)}/">`, `<meta property="og:site_name" content="${SITE.name}">`, '<meta name="is-agentic-site-type" content="app">', structuredData(url.origin)] : []),
     ].join('\n');
     html = html.replace(/<title>[^<]*<\/title>/i, () => `<title>${title}</title>`);
     html = html.includes('<!-- RUNGIST_METADATA -->') ? html.replace('<!-- RUNGIST_METADATA -->', () => tags) : html.replace(/<\/head>/i, () => `${tags}\n</head>`);
-    if (meta.links) html = html.replace('<!-- RUNGIST_TRACE_LINKS -->', () => meta.links!);
   }
-  return new Response(request.method === 'HEAD' ? null : html, { status, headers: { ...SAFE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer', ...(meta?.indexed === false || status === 404 ? { 'X-Robots-Tag': 'noindex' } : {}) } });
+  const content = staticMain(await siteFacts(env, url.origin), view);
+  html = html.replace('<!-- RUNGIST_STATIC_CONTENT -->', () => content);
+  return new Response(request.method === 'HEAD' ? null : html, { status, headers: { ...SAFE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Referrer-Policy': 'no-referrer', Vary: 'Accept', Link: AGENT_LINKS, ...(meta?.indexed === false || status === 404 ? { 'X-Robots-Tag': 'noindex' } : {}) } });
 }
+const missing = (request: Request, url: URL, env: Env): Response | Promise<Response> => wantsMarkdown(request) ? markdown(request.method, missingMarkdown(url.origin, url.pathname), 404, { 'X-Robots-Tag': 'noindex' }) : page(request, url, env, { kind: 'missing' }, undefined, 404);
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url), path = url.pathname, method = request.method;
   const get = method === 'GET' || method === 'HEAD';
@@ -180,6 +185,8 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (method === 'POST') return publish(request, url, env);
     return fail(405, 'METHOD_NOT_ALLOWED');
   }
+  const agent = await agentRoute(request, url, env);
+  if (agent) return agent;
   const apiTrace = path.match(new RegExp(`^/api/traces/(${ID})$`));
   if (apiTrace) return method === 'DELETE' ? deleteTrace(request, env, apiTrace[1]) : fail(405, 'METHOD_NOT_ALLOWED');
   const boards = await boardApi(request, url, env, ID);
@@ -211,24 +218,34 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (trace && get) {
     const [, id, extension] = trace;
     const metadata = await env.DB.prepare('SELECT id, title, summary, primary_asset, listed FROM traces WHERE id = ? AND deleted_at IS NULL').bind(id).first<TraceRow>();
-    if (!metadata) return extension ? fail(404, 'NOT_FOUND') : page(request, url, env, undefined, 404);
-    if (!extension) return page(request, url, env, traceMeta(metadata, url));
+    if (!metadata) return extension ? fail(404, 'NOT_FOUND') : missing(request, url, env);
+    const negotiated = !extension && wantsMarkdown(request);
+    if (!extension && !negotiated) return page(request, url, env, { kind: 'trace', id, title: metadata.title, summary: metadata.summary }, traceMeta(metadata, url));
     const obj = await env.BUCKET.get(`traces/${id}.json`);
     if (!obj) return fail(404, 'NOT_FOUND');
     if (extension === 'json') return new Response(method === 'HEAD' ? null : obj.body, { headers: readHeaders('application/json') });
-    return new Response(method === 'HEAD' ? null : renderMarkdown(JSON.parse(await obj.text()) as RunGistBundle), { headers: readHeaders('text/markdown; charset=utf-8') });
+    const playbook = renderMarkdown(JSON.parse(await obj.text()) as RunGistBundle);
+    return negotiated ? markdown(method, playbook, 200, metadata.listed === 1 ? {} : { 'X-Robots-Tag': 'noindex' }) : new Response(method === 'HEAD' ? null : playbook, { headers: readHeaders('text/markdown; charset=utf-8') });
   }
   if (path === '/install.sh' && get) return new Response(method === 'HEAD' ? null : INSTALL_SCRIPT, { headers: { ...SAFE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } });
-  if ((path === '/' || path === '/boards') && get) return page(request, url, env);
+  if (path === '/' && get) return wantsMarkdown(request) ? markdown(method, llmsText(await siteFacts(env, url.origin))) : page(request, url, env, { kind: 'home' }, { title: SITE.title, description: SITE.pitch, image: `${url.origin}/og-home.png`, indexed: true, home: true });
+  if (path === '/boards' && get) return page(request, url, env, { kind: 'boards' });
+  const doc = get && path.match(/^\/([a-z]+)\/?$/)?.[1];
+  if (doc && isSitePage(doc)) {
+    const about = SITE_PAGES[doc];
+    return wantsMarkdown(request) ? markdown(method, pageMarkdown(url.origin, about)) : page(request, url, env, { kind: 'doc', page: about }, { title: `${about.title} · ${SITE.name}`, description: about.lead, indexed: true });
+  }
   const boardPage = path.match(new RegExp(`^/b/(${BOARD_SLUG})/?$`));
   if (boardPage && get) {
-    const board = await boardMeta(env, boardPage[1]);
-    return board ? page(request, url, env, { title: `${board.name} · HowICooked proof board`, description: board.description || 'Coding-agent runs on one page, each re-verified in your browser.', indexed: false }) : page(request, url, env, undefined, 404);
+    const board = await boardRuns(env, boardPage[1]);
+    if (!board) return missing(request, url, env);
+    return wantsMarkdown(request) ? markdown(method, boardMarkdown(url.origin, board), 200, { 'X-Robots-Tag': 'noindex' })
+      : page(request, url, env, { kind: 'board', board }, { title: `${board.name} · HowICooked proof board`, description: board.description || 'Coding-agent runs on one page, each re-verified in your browser.', indexed: false });
   }
-  if (get && /^\/t\/[^/.]+\/?$/.test(path)) return page(request, url, env, undefined, 404);
-  if (get && /^\/b\/[^/.]+\/?$/.test(path)) return page(request, url, env, undefined, 404);
+  if (get && /^\/[tb]\/[^/.]+\/?$/.test(path)) return missing(request, url, env);
   if (/^\/(?:api|t|a|b)(?:\/|$)/.test(path)) return fail(404, 'NOT_FOUND');
-  return env.ASSETS.fetch(request);
+  const found = await env.ASSETS.fetch(request);
+  return found.status === 404 && get ? missing(request, url, env) : found;
 }
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
   try { return await route(request, env); }

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { renderMarkdown } from '@rungist/core';
+import { renderMarkdown, SITE_PAGES } from '@rungist/core';
 import { boardKeys, deleteTrace, loadMarkdown, manageTokens } from './lib/api.js';
 import type { Featured } from './lib/api.js';
 import type { Drafting } from './lib/importer.js';
@@ -12,6 +12,7 @@ import { AgentCard } from './components/AgentCard.js';
 import { Ambient } from './components/Ambient.js';
 import { copyText } from './components/CopyButton.js';
 import { Flagships, Gallery } from './components/Flagships.js';
+import { DocPage } from './components/DocPage.js';
 import { Drawer } from './components/Drawer.js';
 import type { Tab } from './components/Drawer.js';
 import { Check } from './components/icons.js';
@@ -77,7 +78,7 @@ function Studio({ trace, check, featured, player, copy, notify, onOpen, onHome, 
   return <>
     <TopBar current={{ id: trace.id, title: bundle.title, local }} proof={proof} featured={featured} onOpen={onOpen} onHome={onHome} onBoards={onBoards} onImport={onImport} onShare={() => setKit(true)} onSeal={() => { setTab('proof'); proof.recompute(); }} />
     {banner}
-    {listed && <Flagships featured={featured} current={trace.id!} onOpen={onOpen} onImport={onImport} onBoards={onBoards} onGallery={() => show('gallery')} />}
+    {listed && view === 'timeline' && <Flagships featured={featured} current={trace.id!} onOpen={onOpen} onImport={onImport} onBoards={onBoards} onGallery={() => show('gallery')} />}
     <div className="views" role="group" aria-label="View">
       <button aria-pressed={view === 'timeline'} onClick={() => show('timeline')}>Time Machine</button>
       <button aria-pressed={view === 'recipe'} onClick={() => show('recipe')}>Read Recipe</button>
@@ -114,6 +115,7 @@ export function App({ router }: { router: Router }) {
     {view.kind === 'boards' && <>{bar(['Boards'], 'boards')}<BoardsPage boards={view.boards} onOpen={slug => go(`/b/${slug}`)} onNew={() => setCreating(true)} /></>}
     {view.kind === 'board' && <>{bar(['Boards', view.detail.board.name], 'boards')}<BoardPage key={view.detail.board.slug} detail={view.detail} check={view.check} notify={notify} onCopy={copy} onOpen={id => go(`/t/${id}`)}
       onPublish={() => setImporting({ open: true, board: view.detail.board.slug })} onChanged={() => void router.refresh()} onDeleted={() => { notify('Board deleted. Its runs keep their own links.'); go('/boards'); }} /></>}
+    {view.kind === 'doc' && <>{bar([SITE_PAGES[view.page].title])}<DocPage id={view.page} /></>}
     {view.kind === 'loading' && <>{bar()}<div className="skel" role="status">Loading…</div></>}
     {view.kind === 'empty' && <>{bar()}<div className="blank"><div className="blank-in">
       <h1>No featured runs here yet</h1>

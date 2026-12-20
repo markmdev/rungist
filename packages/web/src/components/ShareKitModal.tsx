@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { agentPrompt } from '@rungist/core';
 import type { RunGistBundle } from '@rungist/core';
 import { sLabel } from '../lib/format.js';
 import { agentLink, badgeMarkdown, receiptName, sharePost, stepLink } from '../lib/recipe.js';
@@ -92,8 +93,10 @@ export function ShareKitModal({ trace, traceUrl, step, onCopyAgent, onPrCard, on
             <div className="shk-item-h"><h3 id="shk-agent">For agents</h3><span className="shk-pair">
               {url && <CopyButton text={agentLink(url)} label="Copy Markdown link" done="Link copied" className="btn sm" />}
               <button type="button" className="btn sm" onClick={onCopyAgent}>Copy for Agent</button>
+              {url && <CopyButton text={agentPrompt(new URL(url).origin)} label="Copy agent prompt" done="Prompt copied" className="btn sm" />}
             </span></div>
             {url ? <code className="shk-code">{agentLink(url)}</code> : <p className="shk-hint">Copies this run as a Markdown playbook another agent can follow.</p>}
+            <p className="shk-hint">The agent prompt has your agent publish its own session. Everything it needs is in <a href="/llms.txt">llms.txt</a>.</p>
           </section>
           <section className="shk-item" aria-labelledby="shk-pr">
             <div className="shk-item-h"><h3 id="shk-pr">Pull request receipt</h3><button type="button" className="btn sm" ref={last} onClick={onPrCard}>Open PR Card</button></div>

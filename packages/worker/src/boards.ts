@@ -15,7 +15,6 @@ const BOARD_ROLLUP = `SELECT b.slug, b.name, b.description, b.owner_label, b.cre
   ${['step_count', 'commit_count', 'secrets_scrubbed', 'values_scrubbed', 'outputs_withheld', 'nexus_fresh_input_tokens', 'nexus_cache_read_tokens'].map(sum).join(', ')}, count(t.nexus_cache_read_tokens) AS nexus_run_count
   FROM boards AS b LEFT JOIN board_traces AS bt ON bt.board_slug = b.slug LEFT JOIN traces AS t ON t.id = bt.trace_id AND t.deleted_at IS NULL`;
 
-export interface BoardRow { slug: string; name: string; description: string }
 export function factColumns(facts: TraceFacts): (number | null)[] {
   const { scrub, nexus } = facts;
   return [scrub.secrets, scrub.secrets + scrub.identities + scrub.paths, scrub.withheldOutputs, nexus ? nexus.usage.freshInputTokens : null, nexus ? nexus.usage.cacheReadTokens : null];
@@ -138,9 +137,6 @@ export async function boardCard(env: Env, slug: string): Promise<BoardCard | und
   return { title: row.name, traces: row.run_count, verified: row.run_count, nexusFreshInputTokens: row.nexus_fresh_input_tokens, nexusCacheReadTokens: row.nexus_cache_read_tokens, digest: await boardDigest(slug, results.map(r => r.root_hash)) };
 }
 export const boardDigest = (slug: string, roots: readonly string[]): Promise<string> => sha256([`rungist.board.v1 ${slug}`, ...[...roots].sort()].join('\n'));
-export function boardMeta(env: Env, slug: string): Promise<BoardRow | null> {
-  return env.DB.prepare('SELECT slug, name, description FROM boards WHERE slug = ?').bind(slug).first<BoardRow>();
-}
 export async function boardApi(request: Request, url: URL, env: Env, id: string): Promise<Response | undefined> {
   const path = url.pathname, method = request.method;
   if (path === '/api/boards') {
