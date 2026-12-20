@@ -1,10 +1,9 @@
-import { cacheReadShare, SITE } from '@rungist/core';
+import { cacheReadShare } from '@rungist/core';
 import type { MouseEvent } from 'react';
 import type { Featured } from '../lib/api.js';
 import { plural } from '../lib/format.js';
 import { assetUrl } from '../lib/model.js';
 import { SiteFooter } from './DocPage.js';
-import { Upload } from './icons.js';
 
 export const shortTitle = (title: string): string => title.split(/\s[—–|·:]\s|\s-\s|:\s/)[0].trim() || title;
 export function flagshipFacts(run: Featured): string {
@@ -27,32 +26,24 @@ const POSTER = /^[a-f0-9]{64}$/;
 const SHELF = 5;
 const follow = (run: () => void) => (e: MouseEvent) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); run(); };
 
-interface Props { featured: Featured[]; current: string; onOpen: (id: string) => void; onImport: () => void; onBoards: () => void; onGallery: () => void }
-export function Flagships({ featured, current, onOpen, onImport, onBoards, onGallery }: Props) {
+interface Props { featured: Featured[]; current: string; onOpen: (id: string) => void; onGallery: () => void }
+export function Flagships({ featured, current, onOpen, onGallery }: Props) {
   const runs = featured.slice(0, SHELF);
   return (
-    <section className="flag" aria-label="What HowICooked does">
-      <div className="flag-say">
-        <h1>Show how you <em>cooked</em> it.</h1>
-        <p>{SITE.pitch}</p>
-        <div className="flag-acts">
-          <button className="btn solid" onClick={onImport}><Upload />Drop a session log</button>
-          <button className="btn" onClick={onGallery}>Browse the gallery</button>
-          <a className="btn" href="/boards" onClick={follow(onBoards)}>Proof Boards</a>
-        </div>
-      </div>
+    <section className="flag" aria-labelledby="flag-eye">
+      <p className="flag-eye" id="flag-eye"><b>Live examples</b> Every build below was published this way. Pick one and scrub through it.</p>
       <nav className="flag-runs" aria-label="Featured runs">
-      <h2><button type="button" onClick={onGallery}>Explore all {featured.length} live recipes<span aria-hidden="true"> →</span></button></h2>
-      <ul>
-        {runs.map((run, index) => (
-          <li key={run.id}>
-            <a href={`/t/${run.id}`} aria-current={run.id === current ? 'page' : undefined} title={run.title} onClick={follow(() => onOpen(run.id))}>
-              {run.primary_asset && POSTER.test(run.primary_asset) && <img src={assetUrl(run.primary_asset)} alt="" width={64} height={36} loading="lazy" decoding="async" />}
-              <span><i>{slot(index)} · {medium(run)}</i><b>{shortTitle(run.title)}</b><small>{flagshipFacts(run)}</small></span>
-            </a>
-          </li>
-        ))}
-      </ul>
+        <h2><button type="button" onClick={onGallery}>Explore all {featured.length} live recipes<span aria-hidden="true"> →</span></button></h2>
+        <ul>
+          {runs.map((run, index) => (
+            <li key={run.id}>
+              <a href={`/t/${run.id}`} aria-current={run.id === current ? 'page' : undefined} title={run.title} onClick={follow(() => onOpen(run.id))}>
+                {run.primary_asset && POSTER.test(run.primary_asset) && <img src={assetUrl(run.primary_asset)} alt="" width={64} height={36} loading="lazy" decoding="async" />}
+                <span><i>{slot(index)} · {medium(run)}</i><b>{shortTitle(run.title)}</b><small>{flagshipFacts(run)}</small></span>
+              </a>
+            </li>
+          ))}
+        </ul>
       </nav>
     </section>
   );

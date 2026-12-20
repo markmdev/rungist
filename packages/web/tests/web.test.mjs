@@ -362,21 +362,24 @@ await test('reel labels keep a minimum gap at phone width whichever step is curr
   }
 });
 
-const bar = (props = {}) => renderToStaticMarkup(createElement(TopBar, { onHome() {}, onBoards() {}, onImport() {}, ...props }));
+const bar = (props = {}) => renderToStaticMarkup(createElement(TopBar, { onHome() {}, onBoards() {}, onImport() {}, onInstall() {}, onExamples() {}, ...props }));
 const plain = markup => markup.replace(/<[^>]+>/g, '');
 
-await test('the top bar is brand, title, Boards, Import, Share and one seal, with no banner beneath it', () => {
-  const blank = bar();
-  assert.doesNotMatch(blank, /class="pitch"|nx-chip|class="seal|sharebtn/);
-  assert.match(blank, /<a class="navlink wide" href="\/boards">Boards<\/a>/);
+await test('the top bar is the brand mark, a wordmark that reads How I Cooked, site links and one clear way in; a run adds its title, Share and one seal', () => {
+  const blank = bar({ at: 'home' });
+  assert.doesNotMatch(blank, /class="pitch"|nx-chip|class="seal|sharebtn|class="mark"|rs-/);
+  assert.match(blank, /^<header class="bar"><a class="brand" href="\/" aria-label="HowICooked home"><svg class="bmark" width="36" height="36" viewBox="0 0 64 64" aria-hidden="true">.*class="bm-egg".*<\/svg><b class="wordmark">How<span>I<\/span>Cooked<\/b><\/a><nav class="sitenav wide" aria-label="Site">/);
+  assert.deepEqual([...blank.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(m => [m[1], m[2]]), [['/#examples', 'Examples'], ['/boards', 'Proof Boards'], ['/SKILL.md', 'Agent docs']]);
+  assert.match(blank, /<button class="btn wide">(?:<svg.*?<\/svg>)?Drop a log<\/button><a class="btn ink" href="\/#install">Install<\/a>/);
   assert.equal(blank.split('<header').length, 2);
   assert.ok(blank.endsWith('</header>'));
-  const trace = bar({ current: { id: undefined, title: 'Sample run', local: true }, onShare() {}, onSeal() {} });
+  assert.doesNotMatch(blank, /style=/);
+  const trace = bar({ current: { id: undefined, title: 'Sample run', local: true }, proof: { running: false, revealed: Infinity }, onShare() {}, onSeal() {} });
   assert.equal(trace.split('class="seal').length, 2);
-  assert.deepEqual([...trace.matchAll(/<(?:a|button) class="(?:navlink|btn) wide[^"]*"[^>]*>(?:<svg.*?<\/svg>)?([^<]+)</g)].map(m => m[1]), ['Boards', 'Import', 'Share']);
-  assert.doesNotMatch(trace, /sha256:|Step \d+ of|Copy for Agent|Read Recipe/);
+  assert.deepEqual([...trace.matchAll(/<button class="btn wide[^"]*"[^>]*>(?:<svg.*?<\/svg>)?([^<]+)</g)].map(m => m[1]), ['Publish yours', 'Share']);
+  assert.doesNotMatch(trace, /sha256:|Step \d+ of|Copy for Agent|Read Recipe|>Install<|>Examples</);
   assert.match(trace, /<button class="btn wide sharebtn" aria-haspopup="dialog">/);
-  assert.match(bar({ crumbs: ['Boards', 'Platform team'], at: 'boards' }), /<span class="last">Platform team<\/span>.*aria-current="page">Boards</);
+  assert.match(bar({ crumbs: ['Boards', 'Platform team'], at: 'boards' }), /<span class="last">Platform team<\/span>.*aria-current="page">Proof Boards</);
 });
 
 await test('the first screen of a run is the prompt, one visual, one summary line and the timeline', async () => {

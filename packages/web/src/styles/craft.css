@@ -1,7 +1,7 @@
 :root{--glide:.32s}
 #root{position:relative;z-index:1}
 
-.amb{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:radial-gradient(1100px 640px at 8% -12%,rgba(255,206,140,.42),transparent 62%),radial-gradient(900px 620px at 104% 112%,rgba(170,200,255,.3),transparent 60%),var(--bg)}
+.amb{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:radial-gradient(1100px 640px at 8% -12%,var(--amb-warm),transparent 62%),radial-gradient(900px 620px at 104% 112%,var(--amb-cool),transparent 60%),var(--bg)}
 .amb canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .amb::after{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:28px 28px;background-position:-1px -1px}
 .rcp{background:transparent}
@@ -40,23 +40,16 @@
 .state .mark{margin-top:1px}
 .state.void .mark{filter:saturate(0) brightness(.8)}
 
-.flag{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"say acts" "what what" "runs runs";align-items:center;gap:8px 32px;width:min(1180px,100%);margin:0 auto;padding:16px 32px 0}
-.flag-say{display:contents}
-.flag-say h1{grid-area:say;margin:0;font-size:40px;font-weight:800;line-height:1.05;letter-spacing:-.05em;color:var(--text)}
-.flag-say h1 em{font-style:normal;padding:0 .08em;margin:0 -.08em;border-radius:.14em;background:linear-gradient(transparent 56%,#FFC4B5 56%,#FFC4B5 94%,transparent 94%)}
-.flag-say p{grid-area:what;margin:0;max-width:104ch;color:var(--dim);font-size:14.5px;line-height:1.5;text-wrap:pretty}
-.flag-acts{grid-area:acts;display:flex;align-items:center;justify-content:flex-end;gap:10px}
-.flag-acts .btn{height:40px;padding:0 16px;border-radius:12px;font-size:13.5px}
-.flag-acts .btn.solid{height:44px;padding:0 20px;border-radius:13px;font-size:14.5px;box-shadow:0 4px 0 #1A3FA8,inset 0 1px 0 rgba(255,255,255,.38)}
-.flag-acts .btn.solid:hover:not(:disabled){box-shadow:0 5px 0 #1A3FA8,inset 0 1px 0 rgba(255,255,255,.38)}
-.flag-acts .btn.solid:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 #1A3FA8,inset 0 1px 0 rgba(255,255,255,.38)}
-.flag-runs{grid-area:runs;display:flex;align-items:stretch;gap:10px;min-width:0;margin-top:6px;padding-bottom:4px}
+.flag{flex:none;width:min(1180px,100%);margin:0 auto;padding:14px 32px 0}
+.flag-eye{margin:0 0 9px;color:var(--dim);font-size:13px}
+.flag-eye b{margin-right:10px;padding:3px 8px;border-radius:6px;background:var(--text);color:var(--bg);font-family:var(--mono);font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase}
+.flag-runs{display:flex;align-items:stretch;gap:10px;min-width:0;padding-bottom:4px}
 .flag-runs h2{flex:none;display:flex;margin:0}
-.flag-runs h2 button{width:126px;padding:0 12px;border:1.5px dashed #B9B3A1;border-radius:13px;font-family:var(--mono);font-size:9.5px;font-weight:500;line-height:1.4;letter-spacing:.07em;text-align:left;text-transform:uppercase;color:var(--dim);transition:color .15s,border-color .15s,background-color .15s}
+.flag-runs h2 button{width:126px;padding:0 12px;border:1.5px dashed var(--line3);border-radius:13px;font-family:var(--mono);font-size:9.5px;font-weight:500;line-height:1.4;letter-spacing:.07em;text-align:left;text-transform:uppercase;color:var(--dim);transition:color .15s,border-color .15s,background-color .15s}
 .flag-runs h2 button:hover{color:var(--text);border-color:var(--text);background:rgba(255,255,255,.7)}
 .flag-runs ul{flex:1;min-width:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;margin:0;padding:0;list-style:none}
 .flag-runs li{min-width:0}
-.flag-runs a{display:flex;align-items:center;gap:9px;height:50px;min-width:0;padding:0 10px 0 7px;border:1px solid var(--line2);border-radius:14px;background:linear-gradient(180deg,#fff,#FAF8F1);color:var(--text);text-decoration:none;box-shadow:0 3px 0 var(--lip),inset 0 1px 0 #fff;transition:transform .12s var(--out),box-shadow .12s var(--out)}
+.flag-runs a{display:flex;align-items:center;gap:9px;height:50px;min-width:0;padding:0 10px 0 7px;border:1px solid var(--line2);border-radius:14px;background:linear-gradient(180deg,var(--key),var(--key-lo));color:var(--text);text-decoration:none;box-shadow:0 3px 0 var(--lip),inset 0 1px 0 #fff;transition:transform .12s var(--out),box-shadow .12s var(--out)}
 .flag-runs a:hover{transform:translateY(-1px);box-shadow:0 4px 0 var(--lip),inset 0 1px 0 #fff}
 .flag-runs a:active{transform:translateY(2px);box-shadow:0 1px 0 var(--lip),inset 0 1px 0 #fff}
 .flag-runs a img{flex:none;width:52px;height:34px;border-radius:8px;border:2px solid var(--hue);object-fit:cover;object-position:top}
@@ -128,7 +121,7 @@
 .cx-ghost{pointer-events:none;font-family:var(--mono);font-size:11.5px;line-height:18px;color:var(--dim)}
 .cx-ghost>div{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .cx-ghost span{display:block;padding-left:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform-origin:left bottom}
-.cx.stage .cx-ghost{position:absolute;left:0;right:0;bottom:100%;z-index:2;padding:40px 0 2px;background:linear-gradient(to top,rgba(247,245,238,.9) 20%,rgba(247,245,238,0));-webkit-mask-image:linear-gradient(to right,#000 55%,transparent 92%);mask-image:linear-gradient(to right,#000 55%,transparent 92%);animation:cx-veil 1.15s ease-out both}
+.cx.stage .cx-ghost{position:absolute;left:0;right:0;bottom:100%;z-index:2;padding:40px 0 2px;background:linear-gradient(to top,var(--veil) 20%,transparent);-webkit-mask-image:linear-gradient(to right,#000 55%,transparent 92%);mask-image:linear-gradient(to right,#000 55%,transparent 92%);animation:cx-veil 1.15s ease-out both}
 .cx.stage .cx-ghost span{animation:cx-melt .6s cubic-bezier(.55,0,.2,1) both;animation-delay:calc(.36s + var(--k) * .03s)}
 .cx.stage.melts .cx-line{animation:cx-land .5s var(--out) .66s both}
 @keyframes cx-melt{0%{opacity:.92;transform:none;filter:blur(0)}100%{opacity:0;transform:translateY(calc((var(--n) - var(--k)) * 18px - 6px)) scaleY(.25);filter:blur(3px)}}
@@ -202,13 +195,8 @@
 .head::before{left:-4px;top:-5px;width:10px;height:10px;border-radius:50%;background:#FF7354;box-shadow:0 1px 0 #B8341A}
 
 @media (max-width:760px){
-  .flag{grid-template-columns:minmax(0,1fr);grid-template-areas:"say" "what" "acts" "runs";gap:10px;padding:18px 16px 0}
-  .flag-say h1{font-size:30px}
-  .flag-say p{font-size:14px}
-  .flag-acts{flex-wrap:wrap;justify-content:stretch;gap:10px 8px}
-  .flag-acts .btn{flex:1 1 calc(50% - 4px);height:42px;padding:0 10px}
-  .flag-acts .btn.solid{flex:1 0 100%;height:48px}
-  .flag-runs{flex-direction:column;gap:8px;margin:2px -16px 0;padding:0}
+  .flag{padding:16px 16px 0}
+  .flag-runs{flex-direction:column;gap:8px;margin:0 -16px;padding:0}
   .flag-runs h2 button{width:auto;height:30px;margin-left:16px;line-height:1}
   .flag-runs ul{grid-auto-columns:152px;gap:8px;padding:0 16px 6px;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x proximity}
   .flag-runs li{scroll-snap-align:center}

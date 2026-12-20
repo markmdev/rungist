@@ -1,4 +1,4 @@
-import { cell, inlineParts, ISSUES_URL, MAX_ASSET_BYTES, MAX_ASSETS, MAX_BUNDLE_BYTES, MAX_STEPS, MAX_VIDEO_BYTES, renderMarkdown, sha256, SITE, SITE_PAGES, sitePageMarkdown } from '@rungist/core';
+import { agentPrompt, cell, inlineParts, installCommand, ISSUES_URL, MAX_ASSET_BYTES, MAX_ASSETS, MAX_BUNDLE_BYTES, MAX_STEPS, MAX_VIDEO_BYTES, publishCommand, renderMarkdown, sha256, SITE, SITE_PAGES, sitePageMarkdown } from '@rungist/core';
 import type { RunGistBundle, SitePage } from '@rungist/core';
 import { checkLength, readBytes, RequestError, SAFE_HEADERS } from './http.js';
 import type { Env } from './platform.js';
@@ -89,7 +89,7 @@ export function llmsText(site: SiteFacts): string {
     `- [API catalog](${origin}/.well-known/api-catalog) and [agent skills index](${origin}/.well-known/agent-skills/index.json)`,
     `- Send \`Accept: text/markdown\` to \`${origin}/\`, \`/t/<id>\`, \`/b/<slug>\`, \`/about\`, \`/contact\` or \`/privacy\` to get Markdown in place of HTML`, '',
     '## Install and publish', '',
-    '```sh', `curl -fsSL ${origin}/install.sh | sh`, 'howicooked publish --dry-run', `howicooked publish --endpoint ${origin}`, `howicooked verify ${origin}/t/<id>`, '```', '',
+    '```sh', installCommand(origin), 'howicooked publish --dry-run', publishCommand(origin), `howicooked verify ${origin}/t/<id>`, '```', '',
     ...examples(site), '',
     '## About', '',
     `- [About](${origin}/about), [Privacy](${origin}/privacy), [Contact](${origin}/contact)`,
@@ -106,7 +106,7 @@ export function skillText(site: SiteFacts): string {
     `# ${SITE.name}`, '', ...INTRO, '',
     ...whenToUse(origin), '',
     '## Install', '',
-    '```sh', `curl -fsSL ${origin}/install.sh | sh`, '```', '',
+    '```sh', installCommand(origin), '```', '',
     'Needs `git`, `npm` and Node.js 22 or newer. It installs `howicooked` (and `rungist`, the same command) into `~/.local/bin`.', '',
     '## Publish a session', '',
     'Run these in the repository the session worked in.', '',
@@ -176,7 +176,7 @@ export type StaticPage = { kind: 'home' | 'boards' | 'missing' } | { kind: 'doc'
 export function staticMain(site: SiteFacts, view: StaticPage): string {
   const about = SITE_PAGES.about.sections;
   const recipes = site.recipes.length ? `<ul>${runItems(site.recipes)}</ul>` : '<p>No featured recipes are published on this server yet.</p>';
-  const head = view.kind === 'home' ? `<h1>${escapeHtml(SITE.headline)}</h1><p>${escapeHtml(SITE.pitch)}</p>`
+  const head = view.kind === 'home' ? `<h1>${escapeHtml(SITE.headline)}</h1><p>${escapeHtml(SITE.pitch)}</p><section><h2>Install and publish</h2><pre><code>${escapeHtml(`${installCommand(site.origin)}\n${publishCommand(site.origin)}`)}</code></pre><p>Needs git and Node.js 22 or newer. Run the second line in the repository your agent worked in. Or hand your agent this line: ${escapeHtml(agentPrompt(site.origin))}</p><p>${SITE.trust.map(escapeHtml).join(' · ')}</p></section>`
     : view.kind === 'boards' ? '<h1>Proof Boards</h1><p>A board gathers a team’s coding-agent runs on one page. Readers can re-verify every run in their browser.</p>'
     : view.kind === 'doc' ? `<h1>${escapeHtml(view.page.title)}</h1><p>${inlineHtml(view.page.lead)}</p>${view.page.sections.map(section => `<section><h2>${escapeHtml(section.heading)}</h2>${section.body.map(line => `<p>${inlineHtml(line)}</p>`).join('')}</section>`).join('')}`
     : view.kind === 'trace' ? `<h1>${escapeHtml(view.title)}</h1><p>${escapeHtml(view.summary)}</p><section><h2>Read this recipe</h2><p><a href="/t/${view.id}.json">JSON</a> · <a href="/t/${view.id}.md">Markdown</a></p></section>`

@@ -107,7 +107,7 @@ await test('a missing page answers a Markdown request with a Markdown 404 that p
 
 await test('every HTML page carries its words without JavaScript, the agent Link header and escaped publisher text', async t => {
   const { call, featured, unlisted } = await site(t);
-  const pages: [string, RegExp][] = [['/', /<h1>Show how you cooked it\.<\/h1>/], [`/t/${featured}`, /<h1>Orbital &lt;Ricochet&gt;: an arcade game<\/h1><p>Three prompts &amp; a sunlit table<\/p>/], ['/b/launch-week', /<h1>Launch &lt;Week&gt;<\/h1><p>Every run from launch week<\/p>/],
+  const pages: [string, RegExp][] = [['/', /<h1>Share the recipe behind your AI build\.<\/h1>.*<h2>Install and publish<\/h2><pre><code>curl -fsSL https:\/\/[^\s<]+\/install\.sh \| sh\nhowicooked publish --endpoint https:\/\/[^\s<]+<\/code><\/pre>/s], [`/t/${featured}`, /<h1>Orbital &lt;Ricochet&gt;: an arcade game<\/h1><p>Three prompts &amp; a sunlit table<\/p>/], ['/b/launch-week', /<h1>Launch &lt;Week&gt;<\/h1><p>Every run from launch week<\/p>/],
     ['/boards', /<h1>Proof Boards<\/h1>/], ['/about', /<h1>About HowICooked<\/h1>/], ['/contact', /<h1>Contact<\/h1>/], ['/privacy', /<h1>Privacy<\/h1>/], ['/t/copied-short', /<h1>Not found<\/h1>/]];
   for (const [path, heading] of pages) {
     const res = await call(path, { headers: BROWSER }), html = await res.text();

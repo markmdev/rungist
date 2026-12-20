@@ -38,7 +38,7 @@ async function importSample(page) {
   const rows = sampleCodex(Date.now()).split('\n').filter(Boolean).map(line => JSON.parse(line));
   const prompt = rows.find(row => row.type === 'response_item' && row.payload.type === 'message' && row.payload.role === 'user').payload.content[0];
   prompt.text = `${SECRET} ${prompt.text}`;
-  await page.getByRole('button', { name: 'Import', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Drop a log', exact: true }).first().click();
   await page.locator('.modal input[type=file]').setInputFiles({ name: 'rollout-sample.jsonl', mimeType: 'application/jsonl', buffer: Buffer.from(rows.map(row => JSON.stringify(row)).join('\n')) });
   await page.getByRole('button', { name: 'Publish unlisted link' }).click({ trial: true });
   await page.getByText('Edit the prompt or remove more values').click();
@@ -188,16 +188,18 @@ await test('on a phone the selected inspector tab sits whole inside the tab stri
   assert.deepEqual(problems, []);
 });
 
-await test('a blocked clipboard returns focus to Copy agent prompt', async t => {
+await test('a blocked clipboard says so on the install block and returns focus to Copy agent prompt', async t => {
   const { page, problems } = await open(t, '/');
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined });
     document.execCommand = () => false;
   });
-  const copy = page.getByRole('button', { name: 'Copy agent prompt' });
+  await page.getByRole('tab', { name: 'Point your agent' }).click();
+  const copy = page.locator('.inst-copy');
+  assert.equal(await copy.innerText(), 'Copy agent prompt');
   await copy.focus();
   await page.keyboard.press('Enter');
-  await page.getByText('Copy was blocked by the browser').waitFor();
+  await page.locator('.inst-copy.blocked').getByText('Copy was blocked').waitFor();
   assert.ok(await copy.evaluate(button => button === document.activeElement));
   assert.deepEqual(problems, []);
 });
@@ -316,7 +318,10 @@ await test('both ways into the Gallery list every featured run, and a card opens
   assert.ok(traces.length >= 2);
   const { page, problems } = await open(t, `/t/${ids[0]}`);
   const cards = page.locator('.gal a.gcard');
-  await page.getByRole('button', { name: `Explore all ${traces.length} live recipes` }).click();
+  await page.locator('main.stage').waitFor();
+  assert.deepEqual([await page.locator('.hero').count(), await page.locator('.flag-runs').count(), await page.locator('.bar .brand b').innerText()], [0, 0, 'HowICooked']);
+  await page.locator('.bar').getByRole('button', { name: 'Publish yours' }).waitFor();
+  await page.locator('.views').getByRole('button', { name: 'Gallery', exact: true }).click();
   assert.deepEqual(await cards.evaluateAll(links => links.map(a => a.getAttribute('href'))), traces.map(row => `/t/${row.id}`));
   await page.locator(`.gal a.gcard[href="/t/${ids[1]}"]`).click();
   await page.waitForURL(url => url.pathname === `/t/${ids[1]}`);
@@ -329,6 +334,16 @@ await test('both ways into the Gallery list every featured run, and a card opens
   await page.locator('main.stage').waitFor();
   assert.equal(new URL(page.url()).pathname, `/t/${ids[1]}`);
   assert.deepEqual(problems, []);
+
+  const home = await open(t, '/');
+  await home.page.getByRole('button', { name: `Explore all ${traces.length} live recipes` }).click();
+  assert.deepEqual(await home.page.locator('.gal a.gcard').evaluateAll(links => links.map(a => a.getAttribute('href'))), traces.map(row => `/t/${row.id}`));
+  await home.page.locator(`.gal a.gcard[href="/t/${ids[0]}"]`).click();
+  await home.page.locator('.demo main.stage').waitFor();
+  assert.equal(await home.page.locator('.runhead h2').getAttribute('title'), 'Gallery run one');
+  assert.equal(new URL(home.page.url()).pathname, '/');
+  assert.equal(await home.page.locator('.hero h1').count(), 1);
+  assert.deepEqual(home.problems, []);
 });
 
 await test('the entry row fits five featured runs with no sideways overflow on a laptop, a small window and a phone', async t => {
@@ -341,7 +356,8 @@ await test('the entry row fits five featured runs with no sideways overflow on a
   for (const device of [DESKTOP, { viewport: { width: 1100, height: 800 } }, PHONE]) {
     const { page, problems } = await open(t, '/', device);
     await page.locator('.flag-runs li').nth(4).waitFor();
-    assert.equal(await page.locator('.flag h1').innerText(), 'Show how you cooked it.');
+    assert.equal((await page.locator('.hero h1').innerText()).replace(/\s+/g, ' '), 'Share the recipe behind your AI build.');
+    assert.deepEqual(await page.locator('.hero').evaluate(hero => [hero.scrollWidth - hero.clientWidth, [...hero.querySelectorAll('.hero-in > *')].every(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })]), [0, true]);
     assert.equal(await page.locator('.static').count(), 0);
     const fit = await page.evaluate(() => {
       const shelf = document.querySelector('.flag-runs'), box = shelf.getBoundingClientRect(), flag = document.querySelector('.flag');
@@ -358,20 +374,50 @@ await test('the entry row fits five featured runs with no sideways overflow on a
   }
 });
 
-await test('the home page opens the gallery from its second button, and the footer reaches About with its words', async t => {
+await test('the home page leads with real install commands, an agent prompt and a log drop, then its live examples and footer', async t => {
   const { page, problems } = await open(t, '/');
-  await page.getByRole('button', { name: 'Drop a session log' }).waitFor();
-  await page.getByRole('button', { name: 'Browse the gallery' }).click();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const commands = [`curl -fsSL ${server.origin}/install.sh | sh`, `howicooked publish --endpoint ${server.origin}`];
+  assert.deepEqual(await page.locator('.inst-code code').allInnerTexts(), commands);
+  assert.deepEqual(await page.locator('.bar > .sitenav a').evaluateAll(links => links.map(a => [a.textContent, a.getAttribute('href')])), [['Examples', '/#examples'], ['Proof Boards', '/boards'], ['Agent docs', '/SKILL.md']]);
+  assert.deepEqual(await page.locator('.bar .acts > :is(a, button):visible').allInnerTexts(), ['Drop a log', 'Install']);
+  assert.equal(await page.locator('.bar .seal, .bar .sharebtn, .hero .btn.solid').count(), 0);
+  await page.locator('.inst-copy').click();
+  await page.locator('.inst-copy.copied').getByText('Copied!').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), commands.join('\n'));
+  await page.getByRole('tab', { name: 'Point your agent' }).click();
+  const prompt = `Read ${server.origin}/SKILL.md and publish my latest coding-agent session to HowICooked.`;
+  assert.deepEqual(await page.locator('.inst-code code').allInnerTexts(), [prompt]);
+  await page.locator('.inst-copy').click();
+  await page.locator('.inst-copy.copied').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), prompt);
+  const installer = await fetch(server.origin + '/install.sh'), skill = await fetch(server.origin + '/SKILL.md');
+  assert.deepEqual([installer.status, skill.status], [200, 200]);
+  assert.match(await installer.text(), /ln -s "\$target\/packages\/cli\/dist\/bin\.js" "\$bin\/howicooked"/);
+  assert.ok((await skill.text()).includes(commands[1]));
+  assert.deepEqual(await page.locator('.hero-trust li').allInnerTexts(), ['Log text scrubbed on your machine', 'No login', 'SHA-256 re-checked in every browser']);
+
+  await page.locator('.hero').getByRole('button', { name: 'Drop a .jsonl log' }).click();
+  await page.locator('.modal input[type=file]').waitFor({ state: 'attached' });
+  await page.keyboard.press('Escape');
+  await page.locator('.hero').getByRole('button', { name: 'Explore live builds' }).click();
+  await page.waitForFunction(() => Math.abs(document.querySelector('#examples').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom) < 2);
+  assert.match(await page.locator('.flag-eye').innerText(), /^LIVE EXAMPLES/i);
+  assert.equal(await page.locator('.demo .seal').count(), 1);
+  await page.locator('.demo').getByRole('button', { name: 'Gallery', exact: true }).click();
   const { traces } = await (await fetch(server.origin + '/api/traces')).json();
   assert.equal(await page.locator('.gal a.gcard').count(), traces.length);
   assert.match(await page.locator('.gal .gtag').first().innerText(), /^01 · \S/);
-  await page.locator('.foot').getByRole('link', { name: 'About' }).click();
+  await page.locator('.gal .foot').getByRole('link', { name: 'About' }).click();
   await page.waitForURL(url => url.pathname === '/about');
   await page.locator('.doc h1').waitFor();
   assert.equal(await page.locator('.doc h1').innerText(), 'About HowICooked');
   assert.equal(await page.title(), 'About HowICooked · HowICooked');
   assert.deepEqual(await page.locator('.foot a').evaluateAll(links => links.map(a => a.getAttribute('href')).slice(0, 4)), ['/about', '/privacy', '/contact', '/llms.txt']);
   assert.equal(await page.locator('link[rel=alternate][type="text/markdown"]').getAttribute('href'), '/llms.txt');
+  await page.locator('.bar').getByRole('link', { name: 'Install' }).click();
+  await page.waitForURL(url => url.pathname === '/');
+  await page.locator('.inst:focus').waitFor();
   assert.deepEqual(problems, []);
 });
 
@@ -390,7 +436,13 @@ await test('the diff inspector keeps a gap between file tabs', async t => {
 });
 
 await test('short desktop windows keep a visible checkpoint frame and unknown paths stay on Not found after mount', async t => {
-  const { page, problems } = await open(t, '/', { viewport: { width: 1280, height: 650 } });
+  const home = await open(t, '/', { viewport: { width: 1280, height: 650 } });
+  await home.page.locator('.hero').getByRole('button', { name: 'Explore live builds' }).click();
+  await home.page.waitForFunction(() => Math.abs(document.querySelector('#examples').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom) < 2);
+  const shown = await home.page.locator('.shot .frame').boundingBox();
+  assert.ok(shown && shown.width >= 200 && shown.height >= 120 && shown.y >= 60 && shown.y + shown.height <= 650, `expected the example's frame on screen at 1280x650, got ${JSON.stringify(shown)}`);
+  assert.deepEqual(home.problems, []);
+  const { page, problems } = await open(t, `/t/${filmId}`, { viewport: { width: 1280, height: 650 } });
   await page.locator('.shot .frame').waitFor();
   const box = await page.locator('.shot .frame').boundingBox();
   assert.ok(box && box.width >= 200 && box.height >= 120, `expected visible frame at 1280x650, got ${JSON.stringify(box)}`);
