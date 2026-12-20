@@ -7,6 +7,7 @@ import { download } from '../lib/download.js';
 import { day, num, plural } from '../lib/format.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
 import { NEXUS_SHARE_LABEL } from '@rungist/core';
+import { SiteFooter } from './DocPage.js';
 import { Cross, Plus, Search } from './icons.js';
 import { Mark } from './Rosette.js';
 
@@ -35,6 +36,7 @@ export function BoardsPage({ boards, onOpen, onNew }: { boards: BoardSummary[]; 
       ) : (
         <div className="hollow"><b>No boards yet</b><p>Create one, then publish runs to it from this browser or the CLI.</p></div>
       )}
+      <SiteFooter />
     </div></main>
   );
 }
@@ -142,6 +144,7 @@ export function BoardPage({ detail, check, notify, onCopy, onOpen, onPublish, on
           </div>
         </section>
       )}
+      <SiteFooter />
     </div></main>
   );
 }

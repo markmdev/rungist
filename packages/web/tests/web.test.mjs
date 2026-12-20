@@ -209,10 +209,18 @@ await test('the import draft reseals after each edit and marks a rewritten promp
   assert.equal((await validateBundle(edited.result.bundle)).ok, true);
 });
 
+await test('the home preview image the Worker names is a real 1200 by 630 PNG shipped with the page', async () => {
+  const image = await readFile(new URL('../public/og-home.png', import.meta.url));
+  const { mediaType, width, height } = detectImageMeta(image);
+  assert.deepEqual([mediaType, width, height], ['image/png', 1200, 630]);
+});
+
 await test('the page shell keeps the Worker injection points and has nothing inline for the CSP to block', async () => {
   const page = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(page, /<title>[^<]*<\/title>/);
-  assert.ok(page.includes('<!-- RUNGIST_METADATA -->') && page.includes('<!-- RUNGIST_TRACE_LINKS -->'));
+  assert.ok(page.includes('<!-- RUNGIST_METADATA -->') && page.includes('<div id="root"><!-- RUNGIST_STATIC_CONTENT --></div>'));
+  assert.match(page, /<link rel="alternate" type="text\/markdown" href="\/llms\.txt">/);
+  assert.doesNotMatch(page, /<noscript/);
   assert.doesNotMatch(page, /<script(?![^>]*\ssrc=)|<style|\sstyle=|\son[a-z]+=|https?:\/\//i);
 });
 

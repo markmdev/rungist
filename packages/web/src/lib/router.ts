@@ -1,5 +1,5 @@
-import { validateBundle } from '@rungist/core';
-import type { RunGistBundle } from '@rungist/core';
+import { isSitePage, SITE, SITE_PAGES, validateBundle } from '@rungist/core';
+import type { RunGistBundle, SitePageId } from '@rungist/core';
 import { listBoards, listFeatured, loadBoard, loadTrace } from './api.js';
 import type { BoardDetail, BoardSummary, Featured } from './api.js';
 import { BoardCheck } from './board.js';
@@ -9,10 +9,11 @@ import { ProofCheck } from './proof.js';
 import type { Trace } from './proof.js';
 
 export type View = { kind: 'loading' } | { kind: 'empty' } | { kind: 'missing' } | { kind: 'error'; detail: string } | { kind: 'trace'; trace: Trace; check: ProofCheck; key: number }
-  | { kind: 'boards'; boards: BoardSummary[] } | { kind: 'board'; detail: BoardDetail; check: BoardCheck } | { kind: 'board-missing' };
+  | { kind: 'doc'; page: SitePageId } | { kind: 'boards'; boards: BoardSummary[] } | { kind: 'board'; detail: BoardDetail; check: BoardCheck } | { kind: 'board-missing' };
 export interface Shell { view: View; featured: Featured[] }
 
 const routeId = (): string | undefined => location.pathname.match(/^\/t\/([^/]+?)\/?$/)?.[1];
+const routeDoc = (): SitePageId | undefined => { const id = location.pathname.match(/^\/([a-z]+)\/?$/)?.[1]; return id && isSitePage(id) ? id : undefined; };
 const routeBoard = (): string | undefined => location.pathname.match(/^\/b\/([a-z0-9-]+)\/?$/)?.[1];
 export function stepFromUrl(search: string, hash: string): number | undefined {
   const digits = hash.match(/^#s(\d{1,6})$/)?.[1] ?? new URLSearchParams(search).get('step')?.match(/^\d{1,6}$/)?.[0];
@@ -64,11 +65,15 @@ export class Router {
   }
   refresh(): Promise<void> { return this.route(); }
   private async route(): Promise<void> {
+    const doc = routeDoc();
+    if (doc) { this.turn++; return this.show({ kind: 'doc', page: doc }); }
     const board = routeBoard();
     if (board || /^\/boards\/?$/.test(location.pathname)) return this.openBoards(board);
-    const id = routeId() ?? this.state.featured.at(0)?.id;
+    const isHome = location.pathname === '/';
+    const id = routeId() ?? (isHome ? this.state.featured.at(0)?.id : undefined);
     if (id) await this.open(id);
-    else { this.turn++; this.show({ kind: 'empty' }); }
+    else if (isHome) { this.turn++; this.show({ kind: 'empty' }); }
+    else { this.turn++; this.show({ kind: 'missing' }); }
   }
   private async openBoards(slug: string | undefined): Promise<void> {
     const mine = ++this.turn;
@@ -112,7 +117,7 @@ export class Router {
       this.player.load(steps.map(units), Math.min(stepFromUrl(location.search, location.hash) ?? openingStep(steps), steps.length - 1));
       this.linked = this.player.snapshot().step;
     }
-    document.title = view.kind === 'trace' ? `${view.trace.bundle.title} · HowICooked` : view.kind === 'board' ? `${view.detail.board.name} · HowICooked` : view.kind === 'boards' ? 'Boards · HowICooked' : 'HowICooked: AI demos look fake. Show the recipe.';
+    document.title = view.kind === 'trace' ? `${view.trace.bundle.title} · HowICooked` : view.kind === 'board' ? `${view.detail.board.name} · HowICooked` : view.kind === 'boards' ? 'Boards · HowICooked' : view.kind === 'doc' ? `${SITE_PAGES[view.page].title} · ${SITE.name}` : SITE.title;
     if (!inPlace) window.scrollTo(0, 0);
     this.set({ view });
   }

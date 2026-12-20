@@ -26,7 +26,7 @@ export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen,
   const act = (run: () => void) => () => { setMore(false); run(); };
   return (
     <header className="bar">
-      <a className="brand" href="/" aria-label="HowICooked home" onClick={e => { e.preventDefault(); onHome(); }}><Mark size={24} /><b>HowICooked</b></a>
+      <a className="brand" href="/" aria-label="HowICooked home" onClick={e => { e.preventDefault(); onHome(); }}><span className="brand-badge"><Mark size={22} /></span><b>HowICooked</b></a>
       <nav className="crumb" aria-label="Location">
         {current && <><span className="sep">/</span><button className="switch" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Fit text={current.title} /><Chevron /></button></>}
         {crumbs.map((crumb, i) => <span className="here" key={i}><span className="sep">/</span><span className={i === crumbs.length - 1 ? 'last' : ''}>{crumb}</span></span>)}

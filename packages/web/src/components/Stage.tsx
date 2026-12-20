@@ -47,12 +47,15 @@ function Visual({ bundle, id, index, compare }: { bundle: RunGistBundle; id: str
     const meta = bundle.assets.find(a => a.sha256 === shot), ratio = Math.min(2.4, Math.max(1.25, meta ? meta.width / meta.height : 1.6));
     const before = priorShot(bundle.steps, index), caption = step.checkpoint?.caption?.trim() || step.title, clip = video && bundle.assets.find(a => a.sha256 === video);
     return (
-      <div className="shot">
-        {compare && before >= 0
-          ? <Compare ratio={ratio} before={{ step: before, src: assetUrl(bundle.steps[before].checkpoint!.asset!) }} after={{ step: index, src: assetUrl(shot), alt: caption }} />
-          : <div className="frame" style={{ '--ar': ratio }}>{clip && id
-            ? <Clip key={clip.sha256} src={clipUrl(id, clip.sha256)} poster={assetUrl(shot)} label={caption} durationMs={clip.durationMs} auto />
-            : <img key={shot} src={assetUrl(shot)} alt={caption} />}</div>}
+      <div className="shot" style={{ '--ar': ratio }}>
+        <div className="bezel">
+          {compare && before >= 0
+            ? <Compare ratio={ratio} before={{ step: before, src: assetUrl(bundle.steps[before].checkpoint!.asset!) }} after={{ step: index, src: assetUrl(shot), alt: caption }} />
+            : <div className="frame">{clip && id
+              ? <Clip key={clip.sha256} src={clipUrl(id, clip.sha256)} poster={assetUrl(shot)} label={caption} durationMs={clip.durationMs} auto />
+              : <img key={shot} src={assetUrl(shot)} alt={caption} />}</div>}
+          <div className="bezel-chin" aria-hidden="true"><span className="leds"><i /><i /><i /></span><span>{sLabel(index)} · {clip ? 'clip' : 'checkpoint'}</span></div>
+        </div>
       </div>
     );
   }

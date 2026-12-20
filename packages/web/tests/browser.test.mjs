@@ -188,13 +188,13 @@ await test('on a phone the selected inspector tab sits whole inside the tab stri
   assert.deepEqual(problems, []);
 });
 
-await test('a blocked clipboard returns focus to Copy prompt', async t => {
+await test('a blocked clipboard returns focus to Copy agent prompt', async t => {
   const { page, problems } = await open(t, '/');
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined });
     document.execCommand = () => false;
   });
-  const copy = page.getByRole('button', { name: 'Copy prompt' });
+  const copy = page.getByRole('button', { name: 'Copy agent prompt' });
   await copy.focus();
   await page.keyboard.press('Enter');
   await page.getByText('Copy was blocked by the browser').waitFor();
@@ -331,6 +331,50 @@ await test('both ways into the Gallery list every featured run, and a card opens
   assert.deepEqual(problems, []);
 });
 
+await test('the entry row fits five featured runs with no sideways overflow on a laptop, a small window and a phone', async t => {
+  for (const title of ['Orbital Ricochet: A sunlit ceramic arcade game in three prompts', 'Site2API: Browser workflow compiler on Fireworks Nexus Auto', 'RunGist web viewer: Claude Code UI polish pass']) {
+    const published = await fetch(server.origin + '/api/traces', { method: 'POST', headers: { 'X-Admin-Token': env.ADMIN_TOKEN, 'CF-Connecting-IP': '192.0.2.61' }, body: canonicalJson({ ...structuredClone(film), title }) });
+    assert.equal(published.status, 201);
+  }
+  const { traces } = await (await fetch(server.origin + '/api/traces')).json();
+  assert.ok(traces.length >= 5);
+  for (const device of [DESKTOP, { viewport: { width: 1100, height: 800 } }, PHONE]) {
+    const { page, problems } = await open(t, '/', device);
+    await page.locator('.flag-runs li').nth(4).waitFor();
+    assert.equal(await page.locator('.flag h1').innerText(), 'Show how you cooked it.');
+    assert.equal(await page.locator('.static').count(), 0);
+    const fit = await page.evaluate(() => {
+      const shelf = document.querySelector('.flag-runs'), box = shelf.getBoundingClientRect(), flag = document.querySelector('.flag');
+      return { page: document.documentElement.scrollWidth - innerWidth, flag: flag.scrollWidth - flag.clientWidth, shelf: shelf.scrollWidth - shelf.clientWidth, left: box.left, right: innerWidth - box.right, chips: shelf.querySelectorAll('li').length };
+    });
+    assert.deepEqual(fit, { page: 0, flag: 0, shelf: 0, left: fit.left, right: fit.right, chips: 5 }, `${device.viewport.width}px wide`);
+    assert.ok(fit.left >= 0 && fit.right >= 0, 'the shelf runs off the screen');
+    if (device !== PHONE) {
+      const chips = await page.locator('.flag-runs li').evaluateAll(items => items.map(item => { const r = item.getBoundingClientRect(); return [r.left, r.right]; }));
+      const shelf = await page.locator('.flag-runs').boundingBox();
+      for (const [left, right] of chips) assert.ok(left >= shelf.x - 0.5 && right <= shelf.x + shelf.width + 0.5, 'a run chip is cut off');
+    }
+    assert.deepEqual(problems, []);
+  }
+});
+
+await test('the home page opens the gallery from its second button, and the footer reaches About with its words', async t => {
+  const { page, problems } = await open(t, '/');
+  await page.getByRole('button', { name: 'Drop a session log' }).waitFor();
+  await page.getByRole('button', { name: 'Browse the gallery' }).click();
+  const { traces } = await (await fetch(server.origin + '/api/traces')).json();
+  assert.equal(await page.locator('.gal a.gcard').count(), traces.length);
+  assert.match(await page.locator('.gal .gtag').first().innerText(), /^01 · \S/);
+  await page.locator('.foot').getByRole('link', { name: 'About' }).click();
+  await page.waitForURL(url => url.pathname === '/about');
+  await page.locator('.doc h1').waitFor();
+  assert.equal(await page.locator('.doc h1').innerText(), 'About HowICooked');
+  assert.equal(await page.title(), 'About HowICooked · HowICooked');
+  assert.deepEqual(await page.locator('.foot a').evaluateAll(links => links.map(a => a.getAttribute('href')).slice(0, 4)), ['/about', '/privacy', '/contact', '/llms.txt']);
+  assert.equal(await page.locator('link[rel=alternate][type="text/markdown"]').getAttribute('href'), '/llms.txt');
+  assert.deepEqual(problems, []);
+});
+
 await test('the diff inspector keeps a gap between file tabs', async t => {
   const step = film.steps.findLastIndex(s => (s.changes?.files.filter(f => f.diff).length ?? 0) > 1);
   const { page, problems } = await open(t, `/t/${filmId}#s${step + 1}`);
@@ -343,6 +387,26 @@ await test('the diff inspector keeps a gap between file tabs', async t => {
     assert.ok((sameRow ? tab.left - before.right : tab.top - before.bottom) >= 4, 'file tabs touch');
   }
   assert.deepEqual(problems, []);
+});
+
+await test('short desktop windows keep a visible checkpoint frame and unknown paths stay on Not found after mount', async t => {
+  const { page, problems } = await open(t, '/', { viewport: { width: 1280, height: 650 } });
+  await page.locator('.shot .frame').waitFor();
+  const box = await page.locator('.shot .frame').boundingBox();
+  assert.ok(box && box.width >= 200 && box.height >= 120, `expected visible frame at 1280x650, got ${JSON.stringify(box)}`);
+  await page.setViewportSize({ width: 1100, height: 800 });
+  const expand = page.locator('.eyebrow button', { hasText: /Show all/i });
+  if (await expand.count()) await expand.first().click();
+  const box2 = await page.locator('.shot .frame').boundingBox();
+  assert.ok(box2 && box2.width >= 200 && box2.height >= 120, `expected visible frame with prompt expanded, got ${JSON.stringify(box2)}`);
+  assert.deepEqual(problems, []);
+
+  const miss = await open(t, '/mistyped-route-404');
+  await miss.page.locator('.blank h1').waitFor();
+  assert.match(await miss.page.locator('.blank h1').innerText(), /gone|not found/i);
+  assert.equal(await miss.page.locator('.shot .frame').count(), 0);
+  assert.ok(miss.problems.includes('404 /mistyped-route-404'));
+  assert.deepEqual(miss.problems.filter(item => item !== '404 /mistyped-route-404' && !item.includes('status of 404')), []);
 });
 
 await browser.close();

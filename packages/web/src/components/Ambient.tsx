@@ -14,8 +14,8 @@ void main(){
   vec2 w=q-vec2(-asp-.12,1.18),c=q-vec2(asp+.14,-1.2);
   float warm=exp(-length(w)*1.55)*(.5+.7*beams(w,-.62,0.));
   float cool=exp(-length(c)*1.5)*(.5+.7*beams(c,2.42,2.4));
-  vec3 col=mix(vec3(.980,.976,.965),vec3(1.,.90,.74),min(warm*.42,.5));
-  col=mix(col,vec3(.80,.92,.88),min(cool*.45,.5));
+  vec3 col=mix(vec3(.969,.961,.933),vec3(1.,.90,.72),min(warm*.46,.5));
+  col=mix(col,vec3(.84,.90,1.),min(cool*.34,.4));
   col+=(grain(gl_FragCoord.xy+fract(t)*61.)-.5)/220.;
   gl_FragColor=vec4(col,1.);
 }`;
@@ -57,20 +57,7 @@ function light(canvas: HTMLCanvasElement): (() => void) | undefined {
   return () => { cancelAnimationFrame(frame); fit.disconnect(); document.removeEventListener('visibilitychange', wake); still.removeEventListener('change', wake); };
 }
 
-const ARC_TICKS = Array.from({ length: 96 }, (_, k) => {
-  const a = -0.5 + k * 0.0105, long = k % 8 === 0 ? 14 : 5;
-  return `M${(1000 * Math.cos(a)).toFixed(1)} ${(1000 * Math.sin(a)).toFixed(1)}L${((1000 - long) * Math.cos(a)).toFixed(1)} ${((1000 - long) * Math.sin(a)).toFixed(1)}`;
-}).join('');
-const Arc = ({ side }: { side: 'warm' | 'cool' }) => (
-  <svg className={`amb-arc ${side}`} viewBox="860 -520 160 1040" preserveAspectRatio="xMaxYMid meet" aria-hidden="true">
-    <g fill="none" stroke="currentColor">
-      <circle r="1006" strokeOpacity=".5" strokeWidth="1" /><circle r="1016" strokeOpacity=".16" strokeWidth=".8" /><circle r="1030" strokeOpacity=".1" strokeWidth=".8" />
-      <path d={ARC_TICKS} strokeOpacity=".42" strokeWidth=".9" />
-    </g>
-  </svg>
-);
-
 export function Ambient() {
   const mount = useCallback((canvas: HTMLCanvasElement | null) => canvas ? light(canvas) : undefined, []);
-  return <div className="amb" aria-hidden="true"><canvas ref={mount} /><Arc side="warm" /><Arc side="cool" /></div>;
+  return <div className="amb" aria-hidden="true"><canvas ref={mount} /></div>;
 }

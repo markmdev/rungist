@@ -24,7 +24,7 @@ function Changed({ bundle, index }: { bundle: RunGistBundle; index: number }) {
   const repo = safeRepoUrl(bundle.sessions[step.session]?.repo?.url);
   return <>
     <p className="lead"><span className="clamp"><Prose text={said} /></span><small>{dur(stepMs(step))} · {plural(step.tools.length, 'tool call')}{fails ? ` · ${fails} failed, then the run carried on` : ''}</small></p>
-    {!hasAnyChanges(bundle) ? <div className="sec"><h5>Files</h5><div className="empty">No local repository attached — commands, prompts, and commit SHAs are preserved; use the CLI in your repo to attach git diffs.</div></div> : <>
+    {!hasAnyChanges(bundle) ? <div className="sec"><h5>Files</h5><div className="empty">No local repository attached. Commands, prompts and commit SHAs are preserved. Use the CLI in your repo to attach git diffs.</div></div> : <>
       <div className="sec">
         <h5>File tree after {sLabel(index)}<span>{plural(tree.total, 'file')} touched so far</span></h5>
         <div className="tree">
