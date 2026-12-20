@@ -1,5 +1,4 @@
-import { cacheReadShare, digestRows, isNexusSession, measuredUsage, NEXUS_SHARE_LABEL, SEAL_EXTENT, sealGeometry, sealMarkSvg, sealSvg } from '@rungist/core';
-import type { RunGistBundle } from '@rungist/core';
+import { cacheReadShare, digestRows, isNexusSession, NEXUS_SHARE_LABEL, SEAL_EXTENT, sealGeometry, sealMarkSvg, sealSvg } from '@rungist/core';
 
 export interface TraceCard {
   title: string; rootHash: string; steps: number; commits: number; checkpoints: number;
@@ -11,7 +10,6 @@ export interface TraceCardRow {
   fresh_input_tokens: number; cache_read_tokens: number; sessions_json?: string | null;
 }
 export interface CardOptions { host?: string }
-export interface OgMeta { title: string; description: string; url: string; imageUrl?: string; imageWidth?: number; imageHeight?: number; imageAlt?: string }
 
 export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 630;
@@ -225,22 +223,6 @@ export function renderTraceBadgeSvg(trace: TraceCard): string {
   ].join('');
 }
 
-export function renderOgMetaTags({ title: name, description, url, imageUrl, imageWidth, imageHeight, imageAlt }: OgMeta): string {
-  const tag = (key: 'property' | 'name', id: string, content: string) => `<meta ${key}="${id}" content="${escapeXml(tidy(content))}">`;
-  return [
-    tag('property', 'og:type', 'website'), tag('property', 'og:site_name', 'RunGist'),
-    tag('property', 'og:title', name), tag('property', 'og:description', description), tag('property', 'og:url', url),
-    ...(imageUrl ? [
-      tag('property', 'og:image', imageUrl),
-      ...(imageWidth && imageHeight ? [tag('property', 'og:image:width', String(imageWidth)), tag('property', 'og:image:height', String(imageHeight))] : []),
-      ...(imageAlt ? [tag('property', 'og:image:alt', imageAlt)] : []),
-    ] : []),
-    tag('name', 'twitter:card', imageUrl ? 'summary_large_image' : 'summary'),
-    tag('name', 'twitter:title', name), tag('name', 'twitter:description', description),
-    ...(imageUrl ? [tag('name', 'twitter:image', imageUrl), ...(imageAlt ? [tag('name', 'twitter:image:alt', imageAlt)] : [])] : []),
-  ].join('\n');
-}
-
 const isNexus = (session: unknown): boolean => {
   const s = session as { provider?: unknown; requestedModel?: unknown; reportedModels?: unknown } | null;
   return !!s && typeof s.provider === 'string' && typeof s.requestedModel === 'string' && isNexusSession({ provider: s.provider, requestedModel: s.requestedModel,
@@ -253,14 +235,5 @@ export function traceCardFromRow(row: TraceCardRow): TraceCard {
     title: row.title, rootHash: row.root_hash, steps: row.step_count, commits: row.commit_count, checkpoints: row.checkpoint_count,
     freshInputTokens: row.fresh_input_tokens, cacheReadTokens: row.cache_read_tokens,
     nexus: Array.isArray(sessions) && sessions.length > 0 && sessions.every(isNexus),
-  };
-}
-export function traceCardFromBundle(bundle: RunGistBundle, rootHash: string): TraceCard {
-  const usage = measuredUsage(bundle.sessions);
-  return {
-    title: bundle.title, rootHash, steps: bundle.steps.length, commits: bundle.steps.filter(s => s.commit).length,
-    checkpoints: bundle.steps.filter(s => s.checkpoint || s.kind === 'checkpoint').length,
-    freshInputTokens: usage.freshInputTokens, cacheReadTokens: usage.cacheReadTokens,
-    nexus: bundle.sessions.length > 0 && bundle.sessions.every(isNexusSession),
   };
 }

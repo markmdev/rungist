@@ -145,7 +145,7 @@ Design choices worth knowing:
 - **The quota fails closed.** The Worker reserves bytes in D1 before each R2 write and keeps the reservation if the write's outcome is ambiguous, up to a global ceiling of 5 GB. If a write is interrupted, reconcile `storage_objects` against R2 before removing a leftover reservation.
 - **Tokens are stored as hashes.** The management token and a board's publish key are shown once and only their SHA-256 is kept.
 - **Publishing is rate limited** to 10 traces and 60 media uploads a minute per network.
-- **Deleting a trace** removes its JSON and hides its URL. Content-addressed images stay available, because another trace may refer to the same bytes. A clip is served only through a trace that refers to it, so it goes with the trace.
+- **Deleting a trace** removes its JSON, disables its link and purges images and clips that no other trace uses. Shared media stays available to the remaining traces.
 - **An exact duplicate** returns a conflict and does not mint a second management token.
 
 ## Routes

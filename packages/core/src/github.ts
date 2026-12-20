@@ -26,27 +26,3 @@ export function githubCommitStatus(json: unknown, step: RunStep, bundle: Pick<Ru
   if (!step.commit || !matchesMetadata(json, step.commit)) return 'mismatch';
   return inSession(step.commit, bundle.sessions[step.session]) ? 'verified' : 'outside-session';
 }
-
-const anchoredClaims = new WeakMap<Commit, boolean>();
-
-export function registerGithubClaims(bundle: RunGistBundle): void {
-  const groups = new Map<string, { commits: Commit[]; inWindow: boolean }>();
-  for (const step of bundle.steps) {
-    const commit = step.commit;
-    if (!commit) continue;
-    const session = bundle.sessions[step.session];
-    const inWindow = inSession(commit, session);
-    const api = session?.repo && githubCommitUrl(session.repo.url, commit.sha);
-    if (!api) { anchoredClaims.set(commit, inWindow); continue; }
-    const key = `${api}/${commit.committedAt}`;
-    const group = groups.get(key) ?? { commits: [], inWindow: true };
-    group.commits.push(commit);
-    group.inWindow &&= inWindow;
-    groups.set(key, group);
-  }
-  for (const { commits, inWindow } of groups.values()) for (const commit of commits) anchoredClaims.set(commit, inWindow);
-}
-
-export function githubCommitMatches(json: unknown, commit: Commit): boolean {
-  return anchoredClaims.get(commit) !== false && matchesMetadata(json, commit);
-}
