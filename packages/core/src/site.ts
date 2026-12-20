@@ -2,7 +2,7 @@ export const SITE = {
   name: 'HowICooked',
   title: 'HowICooked: show how you cooked it',
   headline: 'Show how you cooked it.',
-  pitch: 'Drop in a Codex, Claude Code or Fireworks Nexus log. HowICooked publishes the prompts, diffs and visual checkpoints, scrubbed on your machine and re-hashed in every reader’s browser.',
+  pitch: 'Drop in a Codex, Claude Code or Fireworks Nexus log. HowICooked scrubs log text on your machine, attaches your visual checkpoints and re-hashes every step in every reader’s browser.',
   repo: 'https://github.com/markmdev/rungist',
 } as const;
 export const ISSUES_URL = `${SITE.repo}/issues`;
@@ -35,7 +35,7 @@ export const SITE_PAGES = {
     lead: 'HowICooked has no accounts, no cookies and no analytics. This page says what leaves your machine and what the server keeps.',
     sections: [
       { heading: 'Before you publish', body: ['A session you drop into the browser is parsed and scrubbed inside that tab, and the CLI does the same on your machine. Nothing is uploaded until you press Publish, or run the publish command without `--dry-run`.', 'Key shapes, email addresses, your account name and paths outside the workspace are removed. Output from commands that touched outside paths is withheld, and you can list more values to remove.'] },
-      { heading: 'What the server stores', body: ['The scrubbed record, its screenshots and clips, and a SHA-256 hash of the manage token, never the token itself. A published recipe is public to anyone who has its link.', 'The server scans every upload again and refuses a record that still looks like it holds a key or a private path.'] },
+      { heading: 'What the server stores', body: ['The scrubbed log record, its screenshots and clips, and a SHA-256 hash of the manage token, never the token itself. A published recipe is public to anyone who has its link.', 'The server scans every JSON record again and refuses one that still looks like it holds a key or a private path. Screenshots and clips are checked for format, size and digest only, so inspect your media before publishing.'] },
       { heading: 'Rate limiting', body: ['To stop abuse, the server keeps a salted hash of the network address for each write, in one-minute buckets that are cleared on a rolling basis. It is not joined to anything else.'] },
       { heading: 'What your browser does', body: ['Verification runs in your browser: it downloads the record and recomputes every hash. Tokens you hold stay in that tab’s session storage and are gone when you close it. If you ask to check commits or a pull request, your browser calls api.github.com directly.'] },
       { heading: 'No tracking', body: ['No third-party scripts, fonts or pixels are loaded. The site runs on Cloudflare Workers, which handles requests as the hosting provider.'] },

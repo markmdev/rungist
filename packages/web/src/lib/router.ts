@@ -69,9 +69,11 @@ export class Router {
     if (doc) { this.turn++; return this.show({ kind: 'doc', page: doc }); }
     const board = routeBoard();
     if (board || /^\/boards\/?$/.test(location.pathname)) return this.openBoards(board);
-    const id = routeId() ?? this.state.featured.at(0)?.id;
+    const isHome = location.pathname === '/';
+    const id = routeId() ?? (isHome ? this.state.featured.at(0)?.id : undefined);
     if (id) await this.open(id);
-    else { this.turn++; this.show({ kind: 'empty' }); }
+    else if (isHome) { this.turn++; this.show({ kind: 'empty' }); }
+    else { this.turn++; this.show({ kind: 'missing' }); }
   }
   private async openBoards(slug: string | undefined): Promise<void> {
     const mine = ++this.turn;

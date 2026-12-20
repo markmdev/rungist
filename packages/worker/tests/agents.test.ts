@@ -199,6 +199,11 @@ await test('POST /mcp answers initialize, tools/list and the three read-only too
   assert.deepEqual([hello.reply!.jsonrpc, hello.reply!.id], ['2.0', 1]);
   assert.equal(hello.reply!.result.protocolVersion, '2025-06-18'); assert.equal(hello.reply!.result.serverInfo.name, 'howicooked'); assert.deepEqual(hello.reply!.result.capabilities, { tools: { listChanged: false } });
   assert.equal((await rpc({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } })).reply!.result.protocolVersion, '2025-11-25');
+  const badProto = await call('/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '1999-01-01' }, body: JSON.stringify({ jsonrpc: '2.0', id: 21, method: 'tools/list' }) });
+  assert.equal(badProto.status, 400);
+  assert.equal((await badProto.json() as { error: { code: number } }).error.code, -32600);
+  const okProto = await call('/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2025-11-25' }, body: JSON.stringify({ jsonrpc: '2.0', id: 22, method: 'tools/list' }) });
+  assert.equal(okProto.status, 200);
   const ready = await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' });
   assert.equal(ready.res.status, 202); assert.equal(ready.reply, undefined);
   assert.deepEqual((await rpc({ jsonrpc: '2.0', id: 'p', method: 'ping' })).reply, { jsonrpc: '2.0', id: 'p', result: {} });

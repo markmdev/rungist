@@ -124,7 +124,7 @@ await test('the entry row says what the product does, offers a log drop and the 
   const runs = [run('film-0123456789abcdef', 'Astra Launch Video Cook — storyboard to master', { step_count: 6, commit_count: 3, checkpoint_count: 3 }), run('site-0123456789abcdef', 'Site2API — Browser workflow compiler', { nexus_fresh_input_tokens: 375_161, nexus_cache_read_tokens: 14_146_412 }), run('self-0123456789abcdef', 'RunGist — Self-build on Fireworks Nexus Auto', { step_count: 19, nexus_fresh_input_tokens: 179_011, nexus_cache_read_tokens: 4_362_613, primary_asset: null }), run('more-0123456789abcdef', 'A fourth run')];
   const html = renderToStaticMarkup(createElement(Flagships, { featured: runs, current: runs[1].id, onOpen() {}, onImport() {}, onBoards() {}, onGallery() {} }));
   assert.match(html, /^<section class="flag" aria-label="What HowICooked does">/);
-  assert.match(html, /<h1>Show how you <em>cooked<\/em> it\.<\/h1><p>Drop in a Codex, Claude Code or Fireworks Nexus log\. HowICooked publishes the prompts, diffs and visual checkpoints, [^<]+<\/p>/);
+  assert.match(html, /<h1>Show how you <em>cooked<\/em> it\.<\/h1><p>Drop in a Codex, Claude Code or Fireworks Nexus log\. HowICooked scrubs log text on your machine, [^<]+<\/p>/);
   assert.match(html, /<button class="btn solid">.*Drop a session log<\/button><button class="btn">Browse the gallery<\/button><a class="btn" href="\/boards">Proof Boards<\/a>/);
   assert.match(html, /<nav class="flag-runs" aria-label="Featured runs"><h2><button type="button">Explore all 4 live recipes<span aria-hidden="true"> →<\/span><\/button><\/h2>/);
   const links = markup => [...markup.matchAll(/<a href="(\/t\/[^"]+)"/g)].map(m => m[1]);

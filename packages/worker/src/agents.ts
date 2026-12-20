@@ -150,7 +150,7 @@ export function skillText(site: SiteFacts): string {
 export function boardMarkdown(origin: string, board: BoardRuns): string {
   return [
     `# ${cell(board.name)}`, '', ...(board.description ? [cell(board.description), ''] : []),
-    `A HowICooked Proof Board with ${board.runs.length} ${board.runs.length === 1 ? 'run' : 'runs'}. Each run is re-verified in the reader's browser. JSON: ${origin}/api/boards/${board.slug}`, '',
+    `A HowICooked Proof Board with ${board.runs.length} ${board.runs.length === 1 ? 'run' : 'runs'}. Readers can re-verify every run in their browser. JSON: ${origin}/api/boards/${board.slug}`, '',
     '## Runs', '', ...(board.runs.length ? recipeLines(origin, board.runs) : ['No runs are on this board yet.']), '',
     `More for agents: ${origin}/llms.txt`, '',
   ].join('\n');
@@ -177,10 +177,10 @@ export function staticMain(site: SiteFacts, view: StaticPage): string {
   const about = SITE_PAGES.about.sections;
   const recipes = site.recipes.length ? `<ul>${runItems(site.recipes)}</ul>` : '<p>No featured recipes are published on this server yet.</p>';
   const head = view.kind === 'home' ? `<h1>${escapeHtml(SITE.headline)}</h1><p>${escapeHtml(SITE.pitch)}</p>`
-    : view.kind === 'boards' ? '<h1>Proof Boards</h1><p>A board gathers a team’s coding-agent runs on one page. Every run on it is re-verified in the reader’s browser.</p>'
+    : view.kind === 'boards' ? '<h1>Proof Boards</h1><p>A board gathers a team’s coding-agent runs on one page. Readers can re-verify every run in their browser.</p>'
     : view.kind === 'doc' ? `<h1>${escapeHtml(view.page.title)}</h1><p>${inlineHtml(view.page.lead)}</p>${view.page.sections.map(section => `<section><h2>${escapeHtml(section.heading)}</h2>${section.body.map(line => `<p>${inlineHtml(line)}</p>`).join('')}</section>`).join('')}`
     : view.kind === 'trace' ? `<h1>${escapeHtml(view.title)}</h1><p>${escapeHtml(view.summary)}</p><section><h2>Read this recipe</h2><p><a href="/t/${view.id}.json">JSON</a> · <a href="/t/${view.id}.md">Markdown</a></p></section>`
-    : view.kind === 'board' ? `<h1>${escapeHtml(view.board.name)}</h1><p>${escapeHtml(view.board.description || 'Coding-agent runs on one page, each re-verified in your browser.')}</p><section><h2>Runs on this board</h2>${view.board.runs.length ? `<ul>${runItems(view.board.runs)}</ul>` : '<p>No runs are on this board yet.</p>'}</section>`
+    : view.kind === 'board' ? `<h1>${escapeHtml(view.board.name)}</h1><p>${escapeHtml(view.board.description || 'Coding-agent runs on one page that readers can re-verify in their browser.')}</p><section><h2>Runs on this board</h2>${view.board.runs.length ? `<ul>${runItems(view.board.runs)}</ul>` : '<p>No runs are on this board yet.</p>'}</section>`
     : '<h1>Not found</h1><p>Nothing is published at this link. Its publisher may have deleted it, or the link was cut short when it was copied.</p>';
   return `<main class="static">${head}<section><h2>Live verified recipes</h2>${recipes}</section>${view.kind === 'doc' ? '' : `<section><h2>${escapeHtml(about[1].heading)}</h2>${[...about[1].body, ...about[2].body].map(line => `<p>${inlineHtml(line)}</p>`).join('')}</section>`}<section><h2>For agents</h2><p>${inlineHtml('Point an agent at [llms.txt](/llms.txt) or [SKILL.md](/SKILL.md). It can publish with one command, read any recipe as Markdown and call the MCP endpoint at `/mcp`.')}</p></section>${siteNav(site.board)}</main>`;
 }
@@ -285,6 +285,10 @@ async function mcp(request: Request, env: Env, origin: string): Promise<Response
   const { jsonrpc, id, method, params } = message as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
   const known = typeof id === 'string' || typeof id === 'number' ? id : null;
   if (jsonrpc !== '2.0' || typeof method !== 'string') return rpcError(known, -32600, 'Invalid request', 400);
+  if (method !== 'initialize') {
+    const proto = request.headers.get('mcp-protocol-version');
+    if (proto && !MCP_VERSIONS.includes(proto)) return rpcError(known, -32600, `Unsupported MCP-Protocol-Version: ${proto.slice(0, 40)}`, 400);
+  }
   if (id === undefined) return new Response(null, { status: 202, headers: { ...SAFE_HEADERS, ...OPEN } });
   const input = params && typeof params === 'object' && !Array.isArray(params) ? params as Record<string, unknown> : {};
   if (method === 'initialize') {

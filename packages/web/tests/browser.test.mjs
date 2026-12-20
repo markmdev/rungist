@@ -389,6 +389,26 @@ await test('the diff inspector keeps a gap between file tabs', async t => {
   assert.deepEqual(problems, []);
 });
 
+await test('short desktop windows keep a visible checkpoint frame and unknown paths stay on Not found after mount', async t => {
+  const { page, problems } = await open(t, '/', { viewport: { width: 1280, height: 650 } });
+  await page.locator('.shot .frame').waitFor();
+  const box = await page.locator('.shot .frame').boundingBox();
+  assert.ok(box && box.width >= 200 && box.height >= 120, `expected visible frame at 1280x650, got ${JSON.stringify(box)}`);
+  await page.setViewportSize({ width: 1100, height: 800 });
+  const expand = page.locator('.eyebrow button', { hasText: /Show all/i });
+  if (await expand.count()) await expand.first().click();
+  const box2 = await page.locator('.shot .frame').boundingBox();
+  assert.ok(box2 && box2.width >= 200 && box2.height >= 120, `expected visible frame with prompt expanded, got ${JSON.stringify(box2)}`);
+  assert.deepEqual(problems, []);
+
+  const miss = await open(t, '/mistyped-route-404');
+  await miss.page.locator('.blank h1').waitFor();
+  assert.match(await miss.page.locator('.blank h1').innerText(), /gone|not found/i);
+  assert.equal(await miss.page.locator('.shot .frame').count(), 0);
+  assert.ok(miss.problems.includes('404 /mistyped-route-404'));
+  assert.deepEqual(miss.problems.filter(item => item !== '404 /mistyped-route-404' && !item.includes('status of 404')), []);
+});
+
 await browser.close();
 await server.close();
 db.close();
