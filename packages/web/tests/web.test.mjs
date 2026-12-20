@@ -6,6 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { canonicalJson, describeLeaks, detectImageMeta, makeTraceId, scanTraceForLeaks, sha256, traceFacts, validateBundle } from '@rungist/core';
 import { BoardPage, BoardsPage } from '../dist/components/Boards.js';
+import { ImportModal } from '../dist/components/Import.js';
 import { NexusCard } from '../dist/components/Nexus.js';
 import { Stage, Telemetry } from '../dist/components/Stage.js';
 import { TopBar } from '../dist/components/TopBar.js';
@@ -14,7 +15,7 @@ import { BoardCheck, auditCsv, boardAudit, nexusShare, runNexusShare, sealOf, se
 import { clipWords, fitWords } from '../dist/lib/format.js';
 import { claimedCommits, verifyCommits } from '../dist/lib/github.js';
 import { diffLines, tokenize } from '../dist/lib/highlight.js';
-import { Drafting, defaultTitle, draft, readSession, scrubPreview } from '../dist/lib/importer.js';
+import { Drafting, defaultTitle, draft, publishable, readSession, scrubPreview } from '../dist/lib/importer.js';
 import { REEL_LABEL_GAP, cumulativeTree, nexusFacts, openingStep, recovered, reel, reelLabels, resultOf, units } from '../dist/lib/model.js';
 import { Player } from '../dist/lib/player.js';
 import { recipeFacts, sharePost } from '../dist/lib/recipe.js';
@@ -175,6 +176,22 @@ await test('the proof check verifies on load, voids after a one-character edit a
   const restored = await until(check, state => settled(state) && state.tampered === undefined);
   assert.equal(restored.ok, true);
   assert.equal(restored.bundle, bundle);
+});
+
+await test('reopening review shows the same edited draft that was previewed', async () => {
+  const session = new Drafting(await readSession('codex.jsonl', bytes(sampleCodex())));
+  const review = () => renderToStaticMarkup(createElement(ImportModal, { session }));
+  await until(session, publishable);
+  session.edit({ title: 'Edited title', summary: 'Edited summary', prompt: 'Build CedarBridge', literals: 'CedarBridge' });
+  const preview = publishable(await until(session, publishable));
+  assert.equal(preview.steps.find(s => s.promptEdited).prompt, 'Build [REDACTED]');
+  for (const html of [review(), review()]) {
+    assert.match(html, /value="Edited title"/);
+    assert.match(html, /value="Edited summary"/);
+    assert.match(html, />Build CedarBridge<\/textarea>/);
+    assert.match(html, />CedarBridge<\/textarea>/);
+    assert.equal(publishable(session.snapshot()), preview);
+  }
 });
 
 await test('the import draft reseals after each edit and marks a rewritten prompt as edited', async () => {

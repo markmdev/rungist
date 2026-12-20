@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 're
 import { renderMarkdown } from '@rungist/core';
 import { boardKeys, deleteTrace, loadMarkdown, manageTokens } from './lib/api.js';
 import type { Featured } from './lib/api.js';
-import type { LocalSession } from './lib/importer.js';
+import type { Drafting } from './lib/importer.js';
 import { nexusFacts, percent, reel } from './lib/model.js';
 import type { Player } from './lib/player.js';
 import type { Proof, ProofCheck, Trace } from './lib/proof.js';
@@ -102,7 +102,7 @@ function Studio({ trace, check, featured, player, notify, onOpen, onHome, onBoar
 
 export function App({ router }: { router: Router }) {
   const { view, featured } = useSyncExternalStore(router.subscribe, router.snapshot);
-  const [importing, setImporting] = useState<{ open: boolean; board?: string }>({ open: false }), [creating, setCreating] = useState(false), [session, setSession] = useState<LocalSession>(), [toast, setToast] = useState<{ text: string; n: number }>();
+  const [importing, setImporting] = useState<{ open: boolean; board?: string }>({ open: false }), [creating, setCreating] = useState(false), [session, setSession] = useState<Drafting>(), [toast, setToast] = useState<{ text: string; n: number }>();
   const fade = useRef<ReturnType<typeof setTimeout>>(undefined);
   const notify = useCallback((text: string) => {
     setToast(t => ({ text, n: (t?.n ?? 0) + 1 }));
