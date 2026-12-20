@@ -394,7 +394,7 @@ await test('the PR receipt states the seal it recomputed, escapes untrusted text
   const b = await receiptBundle(), root = await computeRootHash(b), url = `https://rungist.example.test/t/${makeTraceId(b.title, root)}`;
   const pr = parsePullRequestUrl('https://github.com/acme/app/pull/12');
   const md = await renderPrComment(b, { url: `${url}.json`, github: { verified: 2, total: 2 }, pullRequest: matchPullRequest(b, pr, [{ sha: shaOf(2), commit: { message: 'fix @everyone' } }, { sha: shaOf(7), commit: { message: 'by hand' } }]) });
-  assert.ok(md.startsWith(`${RECEIPT_MARKER}\n### RunGist receipt · Unaltered\n`));
+  assert.ok(md.startsWith(`${RECEIPT_MARKER}\n### HowICooked receipt · Unaltered\n`));
   assert.ok(md.includes(`| Hash chain | Unaltered. 3 of 3 step hashes recompute and the root matches the link. \`sha256:${root}\` |`));
   assert.ok(md.includes('| Pull request | 1 of 2 commits in acme/app#12 are recorded in this run · 1 run commit not in the pull request |'));
   assert.ok(md.includes('| Commits | 2 recorded · 2 of 2 found on GitHub with the same committer time |'));
@@ -416,7 +416,7 @@ await test('the PR receipt states the seal it recomputed, escapes untrusted text
 
   const edited = structuredClone(b); edited.steps[1].title = 'Commit: add rollups';
   const tampered = await renderPrComment(edited, { url });
-  assert.ok(tampered.includes('### RunGist receipt · VOID')); assert.ok(tampered.includes('VOID. The record does not hash to the ID in its link.'));
+  assert.ok(tampered.includes('### HowICooked receipt · VOID')); assert.ok(tampered.includes('VOID. The record does not hash to the ID in its link.'));
   assert.doesNotMatch(tampered, /Replay Agent Run|Unaltered/);
   assert.match(await renderPrComment(edited), /VOID\. The step hashes do not recompute/);
   for (const wrong of ['https://rungist.example.test/t/other-0000000000000000', 'javascript:alert(1)', 'http://rungist.example.test/t/x', `https://u:p@rungist.example.test/t/${makeTraceId(b.title, root)}`]) {

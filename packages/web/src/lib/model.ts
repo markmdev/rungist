@@ -20,8 +20,8 @@ export const safeRepoUrl = (url: string | undefined): string | undefined => isSa
 
 export type StepPrompt =
   | { kind: 'own'; step: number }
-  | { kind: 'unpublished'; newSession: boolean }
-  | { kind: 'none'; newSession: boolean };
+  | { kind: 'unpublished'; newSession: boolean; step: number }
+  | { kind: 'none'; newSession: boolean; step: number };
 export const startsPrompt = (steps: readonly RunStep[], i: number): boolean => i === 0 || steps[i].kind === 'prompt' || steps[i].prompt !== undefined || steps[i].session !== steps[i - 1].session;
 export function promptForStep(steps: readonly RunStep[], index: number): StepPrompt {
   for (let i = index; i >= 0; i--) {
@@ -29,10 +29,10 @@ export function promptForStep(steps: readonly RunStep[], index: number): StepPro
     if (steps[i].prompt?.trim()) return { kind: 'own', step: i };
     const newSession = i > 0 && steps[i].session !== steps[i - 1].session;
     return steps[i].kind === 'prompt' || steps[i].prompt !== undefined
-      ? { kind: 'unpublished', newSession }
-      : { kind: 'none', newSession };
+      ? { kind: 'unpublished', newSession, step: i }
+      : { kind: 'none', newSession, step: i };
   }
-  return { kind: 'none', newSession: false };
+  return { kind: 'none', newSession: false, step: 0 };
 }
 export function promptOwner(steps: readonly RunStep[], index: number): number {
   const found = promptForStep(steps, index);

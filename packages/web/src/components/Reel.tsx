@@ -40,7 +40,8 @@ export function Transport({ bundle, calls, player, now }: Props) {
     const detail = slot ? `${commandOf(slot.call)}${slot.call.durationMs !== undefined ? ` · ${dur(slot.call.durationMs)}` : ''}${failed(slot.call) ? ` · exit ${slot.call.exitCode}` : ''}` : bundle.steps[step].title;
     setTip({ x: Math.min(92, Math.max(8, x * 100)), text: `${sLabel(step)} · ${detail}` });
   };
-  const current = bundle.steps[now.step];
+  const current = bundle.steps[now.step], cuts = bundle.steps.filter(s => s.checkpoint?.asset).length;
+  const versions = cuts < 2 ? '' : cuts <= 4 ? Array.from({ length: cuts }, (_, k) => `v${k + 1}`).join(' → ') : `v1 → … → v${cuts}`;
   return (
     <footer className="transport" aria-label="Run timeline">
       <button className="play" aria-label={now.playing ? 'Pause' : 'Play'} onClick={() => player.toggle()}>{now.playing ? <Pause /> : <Play />}</button>
@@ -57,6 +58,8 @@ export function Transport({ bundle, calls, player, now }: Props) {
       </div>
       <div className="ctl">
         <span className="pos">Step {now.step + 1} of {bundle.steps.length}</span>
+        <span className="hint">{versions ? `Click a step to scrub ${versions}` : 'Click a step to scrub the build'}</span>
+        <span className="legend" aria-hidden="true">{cuts > 0 && <span><i className={bundle.steps.some(s => s.checkpoint?.video) ? 'k v' : 'k'} />checkpoint</span>}{calls.some(c => c.flag === 'commit') && <span><i className="c" />commit</span>}{calls.some(c => c.flag && c.flag !== 'commit') && <span><i />test run</span>}</span>
         <span className="hops">
           <button aria-label="Previous step" disabled={now.step === 0} onClick={() => { player.pause(); player.nudge(-1); }}><Prev /></button>
           <button aria-label="Next step" disabled={now.step === bundle.steps.length - 1} onClick={() => { player.pause(); player.nudge(1); }}><Next /></button>

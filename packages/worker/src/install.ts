@@ -10,10 +10,12 @@ node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' 
 base="$HOME/.local/share"
 bin="$HOME/.local/bin"
 target="$base/rungist"
-if [ -e "$target" ] || [ -L "$target" ] || [ -e "$bin/rungist" ] || [ -L "$bin/rungist" ]; then
-  echo 'RunGist already exists; move the existing installation first.' >&2
-  exit 1
-fi
+for held in "$target" "$bin/rungist" "$bin/howicooked"; do
+  if [ -e "$held" ] || [ -L "$held" ]; then
+    echo "$held already exists; move the existing installation first." >&2
+    exit 1
+  fi
+done
 mkdir -p "$base" "$bin"
 tmp=$(mktemp -d "$base/rungist.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
@@ -27,5 +29,6 @@ fi
 chmod +x "$tmp/source/packages/cli/dist/bin.js"
 mv "$tmp/source" "$target"
 ln -s "$target/packages/cli/dist/bin.js" "$bin/rungist"
-printf '%s\\n' "Installed $source to $bin/rungist. Ensure $bin is on PATH."
+ln -s "$target/packages/cli/dist/bin.js" "$bin/howicooked"
+printf '%s\\n' "Installed $source as $bin/howicooked and $bin/rungist. Ensure $bin is on PATH."
 `;

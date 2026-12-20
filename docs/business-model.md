@@ -4,7 +4,7 @@
 
 People care more about how something was built than about the finished thing. A demo gets a like. The prompts, the wrong turns and the fix get read to the end, argued over and copied. Today that material is locked in a session log that is too large, too private and too easy to fake to share.
 
-RunGist makes the "how" a link. The free product is built to travel. The paid product is what a team needs once those links start to matter: privacy, enforcement and retention.
+HowICooked makes the "how" a link. The free product is built to travel. The paid product is what a team needs once those links start to matter: privacy, enforcement and retention.
 
 ## Who pays, and for what
 
@@ -27,7 +27,7 @@ RunGist makes the "how" a link. The free product is built to travel. The paid pr
 
 Everything in the Free column is built and running: publish from the CLI or the browser, the recipe view and replay, verification in the reader's browser, share cards and badges, public Proof Boards with JSON and CSV export, and the PR receipt with its GitHub Action.
 
-The Action already has the seed of the gate: set `RUNGIST_REQUIRED` to `'true'` and a pull request without a RunGist link fails.
+The Action already has the seed of the gate: set `RUNGIST_REQUIRED` to `'true'` and a pull request without a HowICooked link fails.
 
 ### What is planned
 
@@ -35,7 +35,7 @@ Private boards, the hosted PR gate, organization redaction rules, retention cont
 
 ## Why a team pays
 
-**The reviewer's problem.** An agent opens a pull request with forty changed files. The diff shows what changed. It does not show what the agent was asked, which checks it ran, which failed first, or what it read on the way. A reviewer either trusts it or redoes the work. A RunGist receipt puts the prompt, the tool calls and the recorded commits next to the diff, and the gate makes that the default instead of a favour.
+**The reviewer's problem.** An agent opens a pull request with forty changed files. The diff shows what changed. It does not show what the agent was asked, which checks it ran, which failed first, or what it read on the way. A reviewer either trusts it or redoes the work. A HowICooked receipt puts the prompt, the tool calls and the recorded commits next to the diff, and the gate makes that the default instead of a favour.
 
 **The compliance problem.** Once agents write production code, "who wrote this and what were they told to do" becomes a question an auditor asks. The session log that answers it sits on a laptop and is deleted on a schedule nobody chose. Retained, scrubbed, tamper-evident runs tied to commits are that answer.
 
@@ -68,7 +68,7 @@ Each part of the product does one job in that loop:
 
 ## Costs
 
-A trace contains up to 1.5 MB of JSON and up to 24 media files. Each image can be up to 1 MiB and each MP4 clip up to 8 MiB. We store identical files once and serve them from the edge. Verification runs in the reader's browser. Storage and delivery drive costs, especially for video. RunGist runs no model inference.
+A trace contains up to 1.5 MB of JSON and up to 24 media files. Each image can be up to 1 MiB and each MP4 clip up to 8 MiB. We store identical files once and serve them from the edge. Verification runs in the reader's browser. Storage and delivery drive costs, especially for video. HowICooked runs no model inference.
 
 ## What we would need to be wrong about
 

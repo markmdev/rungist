@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { canonicalJson, makeTraceId, scanTraceForLeaks, sha256, validateBundle } from '@rungist/core';
 
 const usage = `Usage: node scripts/seed-showcase.mjs --endpoint <origin> [--fixture dir] [--board slug] [--save-token file]
-  Publishes a sealed showcase fixture (bundle.json plus its media) to a RunGist server.
+  Publishes a sealed showcase fixture (bundle.json plus its media) to a HowICooked server.
   RUNGIST_ADMIN_TOKEN lists the run as featured. RUNGIST_BOARD_KEY is needed with --board.
   The manage token is written to --save-token (mode 600) and never printed.`;
 const { values: o } = parseArgs({ options: { endpoint: { type: 'string' }, fixture: { type: 'string' }, board: { type: 'string' }, 'save-token': { type: 'string' }, help: { type: 'boolean' } } });

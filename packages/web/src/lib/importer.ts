@@ -93,14 +93,14 @@ export function scrubPreview(local: LocalSession, bundle: RunGistBundle, limit =
   for (const [i, raw] of local.parsed.steps.entries()) {
     const clean = bundle.steps[i];
     if (!clean || rows.length >= limit) break;
-    if (!clean.promptEdited) add(`S${i + 1} · prompt`, raw.prompt, clean.prompt);
+    if (!clean.promptEdited) add(`Step ${i + 1} · prompt`, raw.prompt, clean.prompt);
     for (const [k, tool] of raw.tools.entries()) {
       const kept = clean.tools[k];
       if (!kept) continue;
-      add(`S${i + 1} · command`, tool.input, kept.input);
-      if (!kept.withheld) add(`S${i + 1} · output`, tool.output, kept.output);
+      add(`Step ${i + 1} · command`, tool.input, kept.input);
+      if (!kept.withheld) add(`Step ${i + 1} · output`, tool.output, kept.output);
     }
-    for (const [k, message] of raw.messages.entries()) add(`S${i + 1} · message`, message, clean.messages[k]);
+    for (const [k, message] of raw.messages.entries()) add(`Step ${i + 1} · message`, message, clean.messages[k]);
   }
   return rows.slice(0, limit);
 }

@@ -57,16 +57,16 @@ const copies = (href: string, count: number): string => Array.from({ length: cou
 const box = `x="${-SEAL_EXTENT}" y="${-SEAL_EXTENT}" width="${SEAL_EXTENT * 2}" height="${SEAL_EXTENT * 2}"`;
 
 function ink(id: string, light: number, quiet: boolean, sweep: boolean): { defs: string; fill: string } {
-  if (quiet) return { defs: '', fill: `<rect ${box} fill="#8A8A96"/>` };
+  if (quiet) return { defs: '', fill: `<rect ${box} fill="#8F8B82"/>` };
   const x = Math.cos(light), y = Math.sin(light);
   const stops = (list: [number, string, number?][]) => list.map(([at, color, opacity]) => `<stop offset="${at}" stop-color="${color}"${opacity === undefined ? '' : ` stop-opacity="${opacity}"`}/>`).join('');
   const glow = (name: string, cx: number, cy: number, radius: number, color: string, peak: number) =>
     `<radialGradient id="${id}-${name}" gradientUnits="userSpaceOnUse" cx="${n2(cx)}" cy="${n2(cy)}" r="${radius}">${stops([[0, color, peak], [0.35, color, peak * 0.45], [1, color, 0]])}</radialGradient>`;
   return {
     defs: [
-      `<linearGradient id="${id}-metal" gradientUnits="userSpaceOnUse" x1="${n2(x * 100)}" y1="${n2(y * 100)}" x2="${n2(-x * 100)}" y2="${n2(-y * 100)}">${stops([[0, '#FFF3D6'], [0.18, '#FFC57E'], [0.42, '#B98253'], [0.6, '#EBD6BC'], [0.8, '#A9A2E8'], [1, '#D7D3FF']])}</linearGradient>`,
-      glow('warm', x * 88, y * 88, 70, '#FFB45C', 1), glow('cool', -x * 78, -y * 78, 62, '#B4ADFF', 0.9),
-      ...(sweep ? [glow('spec', 0, -70, 58, '#FFF6E0', 1)] : []),
+      `<linearGradient id="${id}-metal" gradientUnits="userSpaceOnUse" x1="${n2(x * 100)}" y1="${n2(y * 100)}" x2="${n2(-x * 100)}" y2="${n2(-y * 100)}">${stops([[0, '#0B3B36'], [0.18, '#0F766E'], [0.42, '#166534'], [0.6, '#0F5F58'], [0.8, '#1F4F6B'], [1, '#0C4A45']])}</linearGradient>`,
+      glow('warm', x * 88, y * 88, 70, '#0D9488', 0.9), glow('cool', -x * 78, -y * 78, 62, '#1E3A5F', 0.8),
+      ...(sweep ? [glow('spec', 0, -70, 58, '#34D399', 0.9)] : []),
     ].join(''),
     fill: `<rect ${box} fill="url(#${id}-metal)"/><rect ${box} fill="url(#${id}-warm)"/><rect ${box} fill="url(#${id}-cool)"/>${sweep ? `<g class="rs-sweep"><rect ${box} fill="url(#${id}-spec)"/></g>` : ''}`,
   };

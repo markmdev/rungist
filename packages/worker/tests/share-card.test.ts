@@ -123,7 +123,7 @@ await test('the README badge states the real counts, names Fireworks Nexus only 
     wellFormed(svg);
     const width = Number(svg.match(/^<svg[^>]* width="(\d+)" height="20"/)?.[1]), [brand, text] = texts(svg);
     assert.match(svg, /<path id="badge-r" d="/);
-    assert.equal(brand.body, 'RunGist');
+    assert.equal(brand.body, 'HowICooked');
     assert.equal(text.body, badgeText(trace));
     assert.equal(svg.includes('Fireworks Nexus'), trace.nexus === true);
     assert.ok(Math.abs(text.length - (textWidth(text.body, 11) + 0.2 * ([...text.body].length - 1))) < 0.11);

@@ -223,7 +223,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const boardPage = path.match(new RegExp(`^/b/(${BOARD_SLUG})/?$`));
   if (boardPage && get) {
     const board = await boardMeta(env, boardPage[1]);
-    return board ? page(request, url, env, { title: `${board.name} · RunGist proof board`, description: board.description || 'Coding-agent runs on one page, each re-verified in your browser.', indexed: false }) : page(request, url, env, undefined, 404);
+    return board ? page(request, url, env, { title: `${board.name} · HowICooked proof board`, description: board.description || 'Coding-agent runs on one page, each re-verified in your browser.', indexed: false }) : page(request, url, env, undefined, 404);
   }
   if (get && /^\/t\/[^/.]+\/?$/.test(path)) return page(request, url, env, undefined, 404);
   if (get && /^\/b\/[^/.]+\/?$/.test(path)) return page(request, url, env, undefined, 404);

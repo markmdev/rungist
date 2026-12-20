@@ -1,23 +1,25 @@
-# RunGist
+# HowICooked
 
-**See how it was built, not just what was built.**
+**AI demos look fake. Show the recipe.**
 
 Every day someone posts a demo of what a coding agent made, and the first reply is always the same: *how?* The honest answer lives in a session log nobody can share. It is tens of megabytes of JSON, it is full of home-directory paths and API keys, and a screenshot of it proves nothing.
 
-RunGist turns that log into a link. One command, or one drag into the browser, scrubs a coding-agent session on your machine (Codex, Claude Code, Aider, Gemini CLI, or any chat-completions log) and publishes a page that reads like a recipe: the prompt, what the product looked like, what the agent committed, and every tool call behind a click. Each step is chained with SHA-256, so anyone who opens the link can recompute the whole run in their own browser and see that nothing was edited after the fact.
+HowICooked turns that log into a link. One command, or one drag into the browser, scrubs a coding-agent session on your machine (Codex, Claude Code, Aider, Gemini CLI, or any chat-completions log) and publishes a page that reads like a recipe: the prompt, what the product looked like, what the agent committed, and every tool call behind a click. Each step is chained with SHA-256, so anyone who opens the link can recompute the whole run in their own browser and see that nothing was edited after the fact.
 
-[![The share card for RunGist's own build: 19 steps, 4 commits, 3 checkpoints, 96.1% of input tokens were cache reads on Fireworks Nexus](docs/images/share-card.png)](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe)
+[![The share card for HowICooked's own build: 19 steps, 4 commits, 3 checkpoints, 96.1% of input tokens were cache reads on Fireworks Nexus](docs/images/share-card.png)](https://howicooked.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe)
 
 | | |
 | --- | --- |
-| **Live** | [rungist.markmorgan-dev.workers.dev](https://rungist.markmorgan-dev.workers.dev) |
-| **RunGist building RunGist** | [The self-build trace](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe): two Codex sessions on Fireworks Nexus Auto, 19 steps, 4 commits |
-| **Install** | `curl -fsSL https://rungist.markmorgan-dev.workers.dev/install.sh \| sh` |
+| **Live** | [howicooked.markmorgan-dev.workers.dev](https://howicooked.markmorgan-dev.workers.dev) |
+| **HowICooked building itself** | [The self-build trace](https://howicooked.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe): two Codex sessions on Fireworks Nexus Auto, 19 steps, 4 commits |
+| **Install** | `curl -fsSL https://howicooked.markmorgan-dev.workers.dev/install.sh \| sh` |
 | **Deeper** | [Architecture](docs/architecture.md) · [Business model](docs/business-model.md) |
+
+HowICooked was first published as RunGist. The installer links one command under two names, `howicooked` and `rungist`, and the examples below use `rungist`. The workspace packages, the `rungist.v1` bundle schema and the Git notes ref keep the old name, so every published trace, link and verify command still works. The self-build trace carries the old name in its title because a sealed record cannot be retitled.
 
 ## Who needs this
 
-- **Builders sharing their work.** The prompt and the path are more interesting than the result. A RunGist link shows both, with a share card, a post that quotes only measured numbers, and a README badge.
+- **Builders sharing their work.** The prompt and the path are more interesting than the result. A HowICooked link shows both, with a share card, a post that quotes only measured numbers, and a README badge.
 - **Teams reviewing agent-written pull requests.** A reviewer sees the prompts, the tool calls and the commits the agent recorded, next to the diff they are about to approve.
 - **Contractors and agencies handing work over.** A client gets a tamper-evident record of the build instead of a raw transcript.
 - **Hackathon organizers and cohort leads.** One board per event. Every submission is a replayable run a judge can re-verify.
@@ -26,7 +28,7 @@ RunGist turns that log into a link. One command, or one drag into the browser, s
 
 ### In the browser
 
-1. Open the [self-build trace](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe). Replay it step by step with `←` `→` and `Space`, or switch to `Read Recipe` and read it top to bottom; `Prompts only` leaves just what the builder asked for. Every step has its own link: add `#s12` to open step 12.
+1. Open the [self-build trace](https://howicooked.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe). Replay it step by step with `←` `→` and `Space`, or switch to `Read Recipe` and read it top to bottom, or to `Gallery` to pick another published build; `Prompts only` leaves just what the builder asked for. Every step has its own link: add `#s12` to open step 12.
 2. Open the seal to watch your browser recompute all 19 step hashes and the root hash with `crypto.subtle`. From the same panel it can ask GitHub directly whether each recorded commit exists with the same committer time.
 3. Press `Import` and drop in a session log, or load a built-in sample. It reads Codex and Claude Code `.jsonl`, Aider's `.aider.chat.history.md`, a Gemini CLI session `.json`, and any chat-completions `.jsonl`. The session is parsed and scrubbed inside the tab, and you see exactly what was removed before anything leaves your machine. Nothing is uploaded until you choose to publish.
 4. Press `Share` for the card, the post, the badge, a link to the exact step and the link for agents.
@@ -36,8 +38,8 @@ RunGist turns that log into a link. One command, or one drag into the browser, s
 Requires Git and Node.js 22 or newer.
 
 ```sh
-curl -fsSL https://rungist.markmorgan-dev.workers.dev/install.sh | sh
-export RUNGIST_ENDPOINT=https://rungist.markmorgan-dev.workers.dev
+curl -fsSL https://howicooked.markmorgan-dev.workers.dev/install.sh | sh
+export RUNGIST_ENDPOINT=https://howicooked.markmorgan-dev.workers.dev
 
 rungist publish --title 'Build the feature' --dry-run --out run.json
 rungist verify run.json
@@ -87,7 +89,7 @@ The response carries the board's publish key once. The server stores only its SH
 rungist pr-comment "$RUNGIST_ENDPOINT/t/<trace-id>" --pr https://github.com/owner/repo/pull/12 --github --out receipt.md
 ```
 
-To post it automatically, copy [`.github/rungist-pr-receipt.example.yml`](.github/rungist-pr-receipt.example.yml) to `.github/workflows/rungist-pr-receipt.yml` and put a RunGist link in the pull request description. It needs no secrets and keeps one sticky comment up to date. Set `RUNGIST_REQUIRED` to `'true'` to fail pull requests that carry no link. A receipt whose record does not hash to the ID in its link is marked VOID.
+To post it automatically, copy [`.github/rungist-pr-receipt.example.yml`](.github/rungist-pr-receipt.example.yml) to `.github/workflows/rungist-pr-receipt.yml` and put a HowICooked link in the pull request description. It needs no secrets and keeps one sticky comment up to date. Set `RUNGIST_REQUIRED` to `'true'` to fail pull requests that carry no link. A receipt whose record does not hash to the ID in its link is marked VOID.
 
 ## Share kit
 
@@ -98,35 +100,35 @@ Every published trace has five ways out:
 | **Card** | `/t/<trace-id>/card.svg`, a 1200 × 630 card drawn by the Worker from the stored facts. `Download PNG receipt` renders it in your browser at 2400 × 1260, ready to attach to a post. |
 | **Post** | A post for X that fits the limit and quotes only numbers measured from the run. |
 | **Step link** | `/t/<trace-id>#s12` opens the run at step 12. `?step=12` works too, and the address follows you as you step. |
-| **Badge** | `[![RunGist verified](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>/badge.svg)](https://rungist.markmorgan-dev.workers.dev/t/<trace-id>)` ![RunGist badge: Fireworks Nexus, 19 steps, 4 commits, 96.1% cached](docs/images/badge.svg) |
+| **Badge** | `[![HowICooked verified](https://howicooked.markmorgan-dev.workers.dev/t/<trace-id>/badge.svg)](https://howicooked.markmorgan-dev.workers.dev/t/<trace-id>)` ![HowICooked badge: Fireworks Nexus, 19 steps, 4 commits, 96.1% cached](docs/images/badge.svg) |
 | **For agents** | `/t/<trace-id>.md` is the same run as Markdown: paste the link into any coding agent to repeat or review the work. `/t/<trace-id>.json` is the canonical bundle. |
 
 The card and the badge never state a number the run does not hold. The cache figure appears only when the session log recorded cache reads, and Fireworks Nexus is named only when every session in the run went through it. The seal on the card is drawn from the run's root hash: its curves are set by the first bytes and its ring of 256 ticks is the hash itself, one tick per bit, so two runs never share a seal. The badge is 20 pixels tall, too small for that ring, so its emblem is the seal's inner rose alone: the root hash sets how many petals it has and how far it is turned, and the first 16 characters of the hash are in the badge's title.
 
 ## How Fireworks Nexus Auto powers this
 
-RunGist was built on Nexus Auto, and it is the tool we used to prove it.
+HowICooked was built on Nexus Auto, and it is the tool we used to prove it.
 
 - **Built with it.** The core engine, the CLI, the Worker API and the review fixes were written in `nexus codex` sessions with `provider: fireworks-ai` and `model: nexus/auto`. So was Site2API, a second project the team built the same week.
-- **Made for it.** RunGist reads the session logs those runs leave behind and shows what Nexus did: sessions, tool calls, and fresh-input, cache-read and output tokens. A run that went through Nexus says so on its page, its card and its badge.
+- **Made for it.** HowICooked reads the session logs those runs leave behind and shows what Nexus did: sessions, tool calls, and fresh-input, cache-read and output tokens. A run that went through Nexus says so on its page, its card and its badge.
 - **Published, not claimed.** Both builds are public traces. Open either one and recompute it.
 
 | Published trace | Sessions | Steps | Tool calls | Fresh input | Cache read | Output | Cache-read share |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [RunGist self-build](https://rungist.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe) | 2 | 19 | 80 | 179,011 | 4,362,613 | 77,126 | **96.1%** |
-| [Site2API](https://rungist.markmorgan-dev.workers.dev/t/site2api-browser-workflow-compiler-on-fireworks-nexus-auto-1ee3ecfaaa2c60a7) | 3 | 28 | 172 | 375,161 | 14,146,412 | 117,702 | **97.4%** |
+| [HowICooked self-build](https://howicooked.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe) | 2 | 19 | 80 | 179,011 | 4,362,613 | 77,126 | **96.1%** |
+| [Site2API](https://howicooked.markmorgan-dev.workers.dev/t/site2api-browser-workflow-compiler-on-fireworks-nexus-auto-1ee3ecfaaa2c60a7) | 3 | 28 | 172 | 375,161 | 14,146,412 | 117,702 | **97.4%** |
 
 Those two traces hold 19.3 million tokens. Across every Nexus session the team ran that week, our own count is over 130 million tokens. Most of those sessions were never published, so that total is our figure and not one you can recompute from this repository. The table is.
 
 What the logs prove, and what they do not:
 
 - **Cache-read share** is cache-read tokens divided by fresh input plus cache-read tokens, summed over the sessions in a run. It is a measurement of these runs, not a cache-hit guarantee.
-- **`nexus/auto` is the requested model.** The local logs do not name the model each call was routed to, so RunGist does not invent one.
-- **Not everything was Nexus.** The viewer's interface polish was done in Claude Code. That run is [published too](https://rungist.markmorgan-dev.workers.dev/t/rungist-web-viewer-claude-code-ui-polish-pass-3c1ce88ee3453241) and its page does not mention Nexus.
+- **`nexus/auto` is the requested model.** The local logs do not name the model each call was routed to, so HowICooked does not invent one.
+- **Not everything was Nexus.** The viewer's interface polish was done in Claude Code. That run is [published too](https://howicooked.markmorgan-dev.workers.dev/t/rungist-web-viewer-claude-code-ui-polish-pass-3c1ce88ee3453241) and its page does not mention Nexus.
 
 ## What the seal means, and what it does not
 
-RunGist is careful about this, because a proof product that overstates its proof is worth nothing.
+HowICooked is careful about this, because a proof product that overstates its proof is worth nothing.
 
 **It does**
 
@@ -168,7 +170,10 @@ To deploy your own, run `npm run build` from the repository root, then from `pac
 ```sh
 npx wrangler d1 migrations apply rungist --remote
 npx wrangler deploy
+npx wrangler deploy --config wrangler.howicooked.toml
 ```
+
+The two configs differ only in the Worker name. Both serve the same build from the same D1 database and R2 bucket, so a trace or board published on one host opens on the other.
 
 Use a dedicated, initially empty R2 bucket so the storage ledger is accurate. `ADMIN_TOKEN` enables curated publication and administrative deletion, and `IP_HASH_SALT` keys the stored rate-limit identifiers. Both are optional Worker secrets. Storage, limits and the delete path are described in [docs/architecture.md](docs/architecture.md).
 

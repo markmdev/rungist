@@ -84,7 +84,7 @@ export function ShareKitModal({ trace, traceUrl, step, onCopyAgent, onPrCard, on
             </section>
             <section className="shk-item" aria-labelledby="shk-badge">
               <div className="shk-item-h"><h3 id="shk-badge">README badge</h3><CopyButton text={badgeMarkdown(url)} label="Copy badge" done="Badge copied" className="btn sm" /></div>
-              {badgeShown && <img className="shk-badge" src={badge} height={20} alt="RunGist verified badge" onError={() => setBadgeShown(false)} />}
+              {badgeShown && <img className="shk-badge" src={badge} height={20} alt="HowICooked verified badge" onError={() => setBadgeShown(false)} />}
               <code className="shk-code">{badgeMarkdown(url)}</code>
             </section>
           </> : <p className="shk-local">This run is a local preview. Publish it to get its link, receipt card and README badge.</p>}

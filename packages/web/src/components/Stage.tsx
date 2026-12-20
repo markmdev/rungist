@@ -22,9 +22,10 @@ function Prompt({ bundle, step, nexus, onTelemetry }: { bundle: RunGistBundle; s
   const found = promptForStep(bundle.steps, step), total = bundle.steps.filter(s => s.prompt?.trim()).length;
   const chip = nexus && <button className="nx-chip" title="Open telemetry for this run’s Fireworks Nexus sessions" onClick={onTelemetry}>{nexus}</button>;
   if (found.kind !== 'own') {
+    const starts = found.newSession && found.step === step ? 'A new session starts here. ' : '';
     const note = found.kind === 'unpublished'
-      ? (found.newSession ? 'A new session starts here. The publisher did not publish its prompt.' : 'The publisher did not publish this prompt.')
-      : (found.newSession ? 'A new session starts here. No prompt was recorded for this session.' : 'No prompt is recorded before this step.');
+      ? (found.newSession ? `${starts}The publisher did not publish this session’s prompt.` : 'The publisher did not publish this prompt.')
+      : (found.newSession ? `${starts}No prompt was recorded for this session.` : 'No prompt is recorded before this step.');
     return <div className="prompt"><div className="eyebrow"><span>Prompt</span>{chip}</div><p className="none">{note}</p></div>;
   }
   const owner = found.step, source = bundle.steps[owner], text = source.prompt ?? '', nth = bundle.steps.slice(0, owner + 1).filter(s => s.prompt?.trim()).length;
@@ -139,7 +140,7 @@ export function Telemetry({ bundle, index, onStep }: { bundle: RunGistBundle; in
       <div className={`chart ${bundle.steps.length > 24 ? 'dense' : ''}`}>
         <div className="chart-h"><span><b>Tokens per step</b>{missing.length ? '' : ` · whole run ${short(inputTokens(run) + run.outputTokens)}`}</span><span><span className="key"><i className="fr" />fresh input</span><span className="key"><i className="ca" />cache read</span><span className="key"><i className="ou" />output</span></span></div>
         <div className="cols">{bundle.steps.map((s, k) => <div key={k} className={`col ${k === index ? 'on' : ''}`} title={`${sLabel(k)} · ${said(s, 'freshInputTokens')} fresh · ${said(s, 'cacheReadTokens')} cached · ${said(s, 'outputTokens')} out`}><i className="ou" style={{ height: h(s.usage.outputTokens) }} /><i className="fr" style={{ height: h(s.usage.freshInputTokens) }} /><i className="ca" style={{ height: h(s.usage.cacheReadTokens) }} /></div>)}</div>
-        <div className="col-l">{bundle.steps.map((_, k) => <span key={k} className={k === index ? 'on' : ''}>{sLabel(k)}</span>)}</div>
+        <div className="col-l">{bundle.steps.map((_, k) => <span key={k} className={k === index ? 'on' : ''}>{k + 1}</span>)}</div>
       </div>
       <div className="card">
         <div className="chart-h"><span><b>Sessions</b> · as each log recorded them</span></div>

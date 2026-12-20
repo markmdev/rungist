@@ -14,8 +14,9 @@ void main(){
   vec2 w=q-vec2(-asp-.12,1.18),c=q-vec2(asp+.14,-1.2);
   float warm=exp(-length(w)*1.55)*(.5+.7*beams(w,-.62,0.));
   float cool=exp(-length(c)*1.5)*(.5+.7*beams(c,2.42,2.4));
-  vec3 col=vec3(.027,.031,.043)+warm*vec3(1.,.56,.2)*.5+cool*vec3(.36,.38,1.)*.55;
-  col+=(grain(gl_FragCoord.xy+fract(t)*61.)-.5)/160.;
+  vec3 col=mix(vec3(.980,.976,.965),vec3(1.,.90,.74),min(warm*.42,.5));
+  col=mix(col,vec3(.80,.92,.88),min(cool*.45,.5));
+  col+=(grain(gl_FragCoord.xy+fract(t)*61.)-.5)/220.;
   gl_FragColor=vec4(col,1.);
 }`;
 

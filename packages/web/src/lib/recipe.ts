@@ -133,8 +133,8 @@ export function sharePost(bundle: RunGistBundle, url: string): string {
   const title = bundle.title.replace(/\s+/g, ' ').trim(), over = postLength(write(title), url) - X_LIMIT;
   return over > 0 ? write(clipWords(title, Math.max(12, [...title].length - over))) : write(title);
 }
-export const badgeMarkdown = (url: string): string => `[![RunGist verified](${url}/badge.svg)](${url})`;
+export const badgeMarkdown = (url: string): string => `[![HowICooked verified](${url}/badge.svg)](${url})`;
 export const agentLink = (url: string): string => `${url}.md`;
 export const stepLink = (url: string, step: number): string => `${url}#s${step + 1}`;
 export const promptChapters = (list: readonly Chapter[]): Chapter[] => list.filter(chapter => chapter.prompt);
-export const receiptName = (title: string): string => `${title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '') || 'run'}-rungist-receipt.png`;
+export const receiptName = (title: string): string => `${title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60).replace(/-$/, '') || 'run'}-howicooked-receipt.png`;

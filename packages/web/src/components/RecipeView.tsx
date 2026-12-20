@@ -42,7 +42,7 @@ function ChapterCard({ bundle, id: traceId, chapter, promptOnly, onSelectStep, o
             </div>
           </section>
         ) : chapter.promptState !== 'none' ? (
-          <p className="rcp-note">{chapter.promptState === 'continues' ? 'Same prompt. The agent keeps going to the next milestone.' : 'A new session starts here. The publisher did not publish its prompt.'}</p>
+          <p className="rcp-note">{chapter.promptState === 'continues' ? 'Same prompt. The agent keeps going to the next milestone.' : 'A new session starts here. The publisher did not publish this session’s prompt.'}</p>
         ) : null}
 
         {promptOnly && <p className="rcp-then"><span>Then the agent built</span><button type="button" id={`${id}-title`} onClick={() => onSelectStep(commit?.step ?? chapter.steps.at(-1)!)} title="Open this step in the timeline"><Inline text={chapter.headline} /></button></p>}

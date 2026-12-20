@@ -397,7 +397,7 @@ await test('the dirty sample shows what was scrubbed, before and after, and noth
   const rows = scrubPreview(session, result.bundle);
   assert.equal(rows.length, 6);
   const text = side => side.head + side.cut + side.tail;
-  assert.deepEqual(rows.map(r => r.where), ['S1 · prompt', 'S1 · command', 'S1 · command', 'S1 · command', 'S1 · output', 'S1 · output']);
+  assert.deepEqual(rows.map(r => r.where), ['Step 1 · prompt', 'Step 1 · command', 'Step 1 · command', 'Step 1 · command', 'Step 1 · output', 'Step 1 · output']);
   assert.match(rows[0].before.cut, /^alex\.dev@example\.test$/); assert.equal(rows[0].after.cut, '[REDACTED]');
   assert.equal(text(rows[1].after), 'ls ./src'); assert.match(text(rows[1].before), /^ls \/Users\/alex\/code\/landing\/src$/);
   assert.match(text(rows[2].after), /^\[command withheld/);
@@ -630,7 +630,7 @@ await test('a count the log left out is shown as unknown, never as zero or as a 
   assert.match(tiles, /Model calls—1 session/);
   assert.doesNotMatch(tiles, /\d+(?:\.\d+)?% cached|0s in/);
   const tips = html => [...html.matchAll(/<div class="col[^"]*" title="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(tips(renderToStaticMarkup(createElement(Telemetry, { bundle, index: 0, onStep() {} }))), bundle.steps.map((s, k) => `S${k + 1} · — fresh · ${s.usage.cacheReadTokens ? s.usage.cacheReadTokens : '—'} cached · ${s.usage.outputTokens} out`));
+  assert.deepEqual(tips(renderToStaticMarkup(createElement(Telemetry, { bundle, index: 0, onStep() {} }))), bundle.steps.map((s, k) => `Step ${k + 1} · — fresh · ${s.usage.cacheReadTokens ? s.usage.cacheReadTokens : '—'} cached · ${s.usage.outputTokens} out`));
   assert.ok(bundle.steps.some(s => s.usage.cacheReadTokens === 0) && bundle.steps.some(s => s.usage.cacheReadTokens > 0) && bundle.steps.every(s => s.usage.freshInputTokens === 0));
   const whole = await local('codex.jsonl', sampleCodex());
   assert.doesNotMatch(tips(renderToStaticMarkup(createElement(Telemetry, { bundle: whole, index: 0, onStep() {} }))).join('\n'), /—/);
