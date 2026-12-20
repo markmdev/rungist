@@ -1,4 +1,4 @@
-import { cacheReadShare, digestRows, isNexusSession, NEXUS_SHARE_LABEL, SEAL_EXTENT, sealGeometry, sealMarkSvg, sealSvg } from '@rungist/core';
+import { BRAND_VIEW, brandKeySvg, brandMarkSvg, cacheReadShare, digestRows, isNexusSession, NEXUS_SHARE_LABEL, SEAL_EXTENT, sealGeometry, sealMarkSvg, sealSvg } from '@rungist/core';
 
 export interface TraceCard {
   title: string; rootHash: string; steps: number; commits: number; checkpoints: number;
@@ -124,7 +124,10 @@ function frame(): string {
   ].join('');
 }
 
-const header = (): string => mark(70, 50, 40, 'brand') + label(122, 79, 'HowICooked', { size: 25, fill: TEXT, weight: 700, tracking: -0.4 });
+function header(): string {
+  const word = { size: 25, fill: TEXT, weight: 700, tracking: -0.4 } as const, key = 24, at = 126 + labelWidth('How', word) + 4;
+  return `<g transform="translate(66 45) scale(.75)">${brandMarkSvg()}</g>` + label(126, 79, 'How', word) + brandKeySvg(at, 54, key) + label(at + key + 5, 79, 'Cooked', word);
+}
 
 const ROSETTE = { cx: 930, cy: 304, scale: 2.06 };
 const TEXT_EDGE = ROSETTE.cx - SEAL_EXTENT * ROSETTE.scale - 28;
@@ -201,7 +204,7 @@ export function renderBoardOgSvg(board: BoardCard, options: CardOptions = {}): s
   ]);
 }
 
-export const renderIconSvg = (): string => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="${BG}" stroke="${LINE}"/>${mark(6, 6, 52, 'icon')}</svg>`;
+export const renderIconSvg = (): string => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="${BRAND_VIEW}">${brandMarkSvg()}</svg>`;
 
 export function badgeText(trace: TraceCard): string {
   const share = cachedShare(trace.freshInputTokens, trace.cacheReadTokens);

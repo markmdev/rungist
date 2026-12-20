@@ -30,7 +30,7 @@ HowICooked was first published as RunGist. The installer links one command under
 
 1. Open the [self-build trace](https://howicooked.markmorgan-dev.workers.dev/t/rungist-self-build-on-fireworks-nexus-auto-b4033cd81a57a4fe). Replay it step by step with `←` `→` and `Space`, or switch to `Read Recipe` and read it top to bottom, or to `Gallery` to pick another published build; `Prompts only` leaves just what the builder asked for. Every step has its own link: add `#s12` to open step 12.
 2. Open the seal to watch your browser recompute all 19 step hashes and the root hash with `crypto.subtle`. From the same panel it can ask GitHub directly whether each recorded commit exists with the same committer time.
-3. Press `Import` and drop in a session log, or load a built-in sample. It reads Codex and Claude Code `.jsonl`, Aider's `.aider.chat.history.md`, a Gemini CLI session `.json`, and any chat-completions `.jsonl`. The session is parsed and scrubbed inside the tab, and you see exactly what was removed before anything leaves your machine. Nothing is uploaded until you choose to publish.
+3. Press `Publish yours` (`Drop a log` on the home page) and drop in a session log, or load a built-in sample. It reads Codex and Claude Code `.jsonl`, Aider's `.aider.chat.history.md`, a Gemini CLI session `.json`, and any chat-completions `.jsonl`. The session is parsed and scrubbed inside the tab, and you see exactly what was removed before anything leaves your machine. Nothing is uploaded until you choose to publish.
 4. Press `Share` for the card, the post, the badge, a link to the exact step and the link for agents.
 
 ### From the terminal
@@ -39,6 +39,7 @@ Requires Git and Node.js 22 or newer.
 
 ```sh
 curl -fsSL https://howicooked.markmorgan-dev.workers.dev/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 export RUNGIST_ENDPOINT=https://howicooked.markmorgan-dev.workers.dev
 
 rungist publish --title 'Build the feature' --dry-run --out run.json

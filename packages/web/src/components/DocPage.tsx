@@ -1,12 +1,13 @@
 import { inlineParts, SITE, SITE_PAGES } from '@rungist/core';
 import type { SitePageId } from '@rungist/core';
+import { Wordmark } from './Brand.js';
 
 const inline = (text: string) => inlineParts(text).map((part, index) => part.kind === 'link' ? <a key={index} href={part.href} {...(part.href.startsWith('/') ? {} : { rel: 'noreferrer' })}>{part.text}</a> : part.kind === 'code' ? <code key={index}>{part.text}</code> : part.text);
 
 export function SiteFooter() {
   return (
     <footer className="foot">
-      <span>{SITE.name}</span>
+      <Wordmark />
       <nav aria-label="Site">
         <a href="/about">About</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a><a href="/llms.txt">llms.txt</a><a href={SITE.repo} rel="noreferrer">GitHub</a>
       </nav>

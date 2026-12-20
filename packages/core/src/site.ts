@@ -1,11 +1,17 @@
 export const SITE = {
   name: 'HowICooked',
   title: 'HowICooked: show how you cooked it',
-  headline: 'Show how you cooked it.',
-  pitch: 'Drop in a Codex, Claude Code or Fireworks Nexus log. HowICooked scrubs log text on your machine, attaches your visual checkpoints and re-hashes every step in every reader’s browser.',
+  tagline: 'Show how you cooked it.',
+  headline: 'Share the recipe behind your AI build.',
+  pitch: 'Turn a Codex, Claude Code or Fireworks Nexus session into a link that replays your prompts, diffs and visual checkpoints. Log text is scrubbed on your machine first.',
+  trust: ['Log text scrubbed on your machine', 'No login', 'SHA-256 re-checked in every browser'],
   repo: 'https://github.com/markmdev/rungist',
 } as const;
 export const ISSUES_URL = `${SITE.repo}/issues`;
+export const installCommand = (origin: string): string => `curl -fsSL ${origin}/install.sh | sh`;
+// WHY: the installer links the command into ~/.local/bin, which a shell that was open before the install does not have on PATH yet.
+export const INSTALLED_CLI = '"$HOME/.local/bin/howicooked"';
+export const publishCommand = (origin: string): string => `${INSTALLED_CLI} publish --endpoint ${origin}`;
 export const agentPrompt = (origin: string): string => `Read ${origin}/SKILL.md and publish my latest coding-agent session to HowICooked.`;
 
 export interface SitePage { title: string; lead: string; sections: { heading: string; body: string[] }[] }

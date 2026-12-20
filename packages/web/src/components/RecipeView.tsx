@@ -87,8 +87,8 @@ function ChapterCard({ bundle, id: traceId, chapter, promptOnly, onSelectStep, o
   );
 }
 
-interface Props { bundle: RunGistBundle; id?: string | undefined; onSelectStep: (step: number) => void; onOpenCompare: (step: number) => void; onOpenShare?: () => void }
-export function RecipeView({ bundle, id, onSelectStep, onOpenCompare, onOpenShare }: Props) {
+interface Props { bundle: RunGistBundle; id?: string | undefined; onSelectStep: (step: number) => void; onOpenCompare: (step: number) => void; onOpenShare?: () => void; footer?: boolean }
+export function RecipeView({ bundle, id, onSelectStep, onOpenCompare, onOpenShare, footer = true }: Props) {
   const list = useMemo(() => chapters(bundle), [bundle]), facts = useMemo(() => recipeFacts(bundle), [bundle]);
   const prompts = useMemo(() => promptChapters(list), [list]), [promptOnly, setPromptOnly] = useState(false);
   const line = factLine(facts), brief = promptOnly && prompts.length > 0, shown = brief ? prompts : list;
@@ -119,7 +119,7 @@ export function RecipeView({ bundle, id, onSelectStep, onOpenCompare, onOpenShar
             {onOpenShare && <button type="button" className="btn" onClick={onOpenShare}>Share this build</button>}
           </div>
         </footer>
-        <SiteFooter />
+        {footer && <SiteFooter />}
       </div>
     </main>
   );

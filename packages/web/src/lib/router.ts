@@ -8,7 +8,8 @@ import { Player } from './player.js';
 import { ProofCheck } from './proof.js';
 import type { Trace } from './proof.js';
 
-export type View = { kind: 'loading' } | { kind: 'empty' } | { kind: 'missing' } | { kind: 'error'; detail: string } | { kind: 'trace'; trace: Trace; check: ProofCheck; key: number }
+export interface Opened { trace: Trace; check: ProofCheck; key: number }
+export type View = { kind: 'loading' } | { kind: 'home'; example?: Opened; failed?: string } | { kind: 'missing' } | { kind: 'error'; detail: string } | ({ kind: 'trace' } & Opened)
   | { kind: 'doc'; page: SitePageId } | { kind: 'boards'; boards: BoardSummary[] } | { kind: 'board'; detail: BoardDetail; check: BoardCheck } | { kind: 'board-missing' };
 export interface Shell { view: View; featured: Featured[] }
 
@@ -22,12 +23,13 @@ export function stepFromUrl(search: string, hash: string): number | undefined {
 
 export class Router {
   readonly player = new Player();
-  private state: Shell = { view: { kind: 'loading' }, featured: [] };
+  private state: Shell = { view: location.pathname === '/' ? { kind: 'home' } : { kind: 'loading' }, featured: [] };
   private listeners = new Set<() => void>();
   private turn = 0;
   private shown = 0;
   private checks = new Map<string, BoardCheck>();
   private linked: number | undefined;
+  private picked: string | undefined;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
   snapshot = (): Shell => this.state;
 
@@ -51,6 +53,10 @@ export class Router {
     if (location.pathname !== '/') history.pushState(null, '', '/');
     await this.reload();
   }
+  pick(id: string): void {
+    this.picked = id;
+    if (location.pathname === '/') void this.open(id, true);
+  }
   preview(bundle: RunGistBundle): void {
     this.turn++;
     this.show(this.opened({ id: undefined, bundle, served: undefined }));
@@ -69,11 +75,13 @@ export class Router {
     if (doc) { this.turn++; return this.show({ kind: 'doc', page: doc }); }
     const board = routeBoard();
     if (board || /^\/boards\/?$/.test(location.pathname)) return this.openBoards(board);
-    const isHome = location.pathname === '/';
-    const id = routeId() ?? (isHome ? this.state.featured.at(0)?.id : undefined);
-    if (id) await this.open(id);
-    else if (isHome) { this.turn++; this.show({ kind: 'empty' }); }
-    else { this.turn++; this.show({ kind: 'missing' }); }
+    const id = routeId();
+    if (id) return this.open(id, false);
+    if (location.pathname !== '/') { this.turn++; return this.show({ kind: 'missing' }); }
+    const example = this.picked ?? this.state.featured.at(0)?.id;
+    if (example) return this.open(example, true);
+    this.turn++;
+    this.show({ kind: 'home' });
   }
   private async openBoards(slug: string | undefined): Promise<void> {
     const mine = ++this.turn;
@@ -91,7 +99,7 @@ export class Router {
     }
     if (mine === this.turn) this.show(next, slug !== undefined && this.state.view.kind === 'board' && this.state.view.detail.board.slug === slug);
   }
-  private async open(id: string): Promise<void> {
+  private async open(id: string, home: boolean): Promise<void> {
     const mine = ++this.turn;
     let next: View;
     try {
@@ -107,12 +115,19 @@ export class Router {
       if (!(error instanceof Error)) throw error;
       next = { kind: 'error', detail: error instanceof SyntaxError ? 'The stored record is not valid JSON.' : 'The server could not be reached.' };
     }
-    if (mine === this.turn) this.show(next);
+    if (mine !== this.turn) return;
+    if (!home) return this.show(next);
+    const now = this.state.view, kept = now.kind === 'home' ? now.example : undefined;
+    if (next.kind === 'trace') return this.show({ kind: 'home', example: { trace: next.trace, check: next.check, key: next.key } }, now.kind === 'home');
+    if (!kept) return this.show({ kind: 'home', failed: id }, now.kind === 'home');
+    this.picked = kept.trace.id;
+    this.set({ view: { kind: 'home', example: kept, failed: id } });
   }
-  private opened(trace: Trace): View { return { kind: 'trace', trace, check: new ProofCheck(trace), key: ++this.shown }; }
+  private opened(trace: Trace): { kind: 'trace' } & Opened { return { kind: 'trace', trace, check: new ProofCheck(trace), key: ++this.shown }; }
   private show(view: View, inPlace = false): void {
-    if (view.kind === 'trace') {
-      const steps = view.trace.bundle.steps;
+    const opened = view.kind === 'trace' ? view : view.kind === 'home' ? view.example : undefined;
+    if (opened) {
+      const steps = opened.trace.bundle.steps;
       this.linked = undefined;
       this.player.load(steps.map(units), Math.min(stepFromUrl(location.search, location.hash) ?? openingStep(steps), steps.length - 1));
       this.linked = this.player.snapshot().step;

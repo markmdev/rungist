@@ -481,7 +481,7 @@ await test('a run serves its receipt card and badge, a board serves its card, an
   assert.equal((await call(`/t/${published.id}/other.svg`)).status, 404);
   const icon = await call('/favicon.svg');
   assert.deepEqual([icon.status, icon.headers.get('Content-Type')], [200, 'image/svg+xml; charset=utf-8']);
-  assert.match(await icon.text(), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="64" height="64".*<path id="icon-r" d="/);
+  assert.match(await icon.text(), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="64" height="64" viewBox="0 0 64 64"><path class="bm-lip".*<g class="bm-egg">.*<\/svg>$/);
   assert.equal((await call(`/t/missing-run-0123456789abcdef/card.svg`)).status, 404);
   const page = await (await call(`/t/${published.id}`)).text();
   assert.ok(page.includes(`property="og:image" content="${origin}/a/${meta.sha256}"`));

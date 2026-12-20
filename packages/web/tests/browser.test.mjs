@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { canonicalJson, computeStepHashes, isVideo } from '@rungist/core';
+import { agentPrompt, canonicalJson, computeStepHashes, installCommand, isVideo, publishCommand } from '@rungist/core';
 import { listen, memory, staticAssets } from '../../worker/dist/tests/harness.js';
 import { sampleCodex } from '../dist/lib/samples.js';
 
@@ -38,7 +38,7 @@ async function importSample(page) {
   const rows = sampleCodex(Date.now()).split('\n').filter(Boolean).map(line => JSON.parse(line));
   const prompt = rows.find(row => row.type === 'response_item' && row.payload.type === 'message' && row.payload.role === 'user').payload.content[0];
   prompt.text = `${SECRET} ${prompt.text}`;
-  await page.getByRole('button', { name: 'Import', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Drop a log', exact: true }).first().click();
   await page.locator('.modal input[type=file]').setInputFiles({ name: 'rollout-sample.jsonl', mimeType: 'application/jsonl', buffer: Buffer.from(rows.map(row => JSON.stringify(row)).join('\n')) });
   await page.getByRole('button', { name: 'Publish unlisted link' }).click({ trial: true });
   await page.getByText('Edit the prompt or remove more values').click();
@@ -188,16 +188,18 @@ await test('on a phone the selected inspector tab sits whole inside the tab stri
   assert.deepEqual(problems, []);
 });
 
-await test('a blocked clipboard returns focus to Copy agent prompt', async t => {
+await test('a blocked clipboard says so on the install block and returns focus to Copy agent prompt', async t => {
   const { page, problems } = await open(t, '/');
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined });
     document.execCommand = () => false;
   });
-  const copy = page.getByRole('button', { name: 'Copy agent prompt' });
+  await page.getByRole('tab', { name: 'Point your agent' }).click();
+  const copy = page.locator('.inst-copy');
+  assert.equal(await copy.innerText(), 'Copy agent prompt');
   await copy.focus();
   await page.keyboard.press('Enter');
-  await page.getByText('Copy was blocked by the browser').waitFor();
+  await page.locator('.inst-copy.blocked').getByText('Copy was blocked').waitFor();
   assert.ok(await copy.evaluate(button => button === document.activeElement));
   assert.deepEqual(problems, []);
 });
@@ -316,7 +318,10 @@ await test('both ways into the Gallery list every featured run, and a card opens
   assert.ok(traces.length >= 2);
   const { page, problems } = await open(t, `/t/${ids[0]}`);
   const cards = page.locator('.gal a.gcard');
-  await page.getByRole('button', { name: `Explore all ${traces.length} live recipes` }).click();
+  await page.locator('main.stage').waitFor();
+  assert.deepEqual([await page.locator('.hero').count(), await page.locator('.flag-runs').count(), await page.locator('.bar .brand b').innerText()], [0, 0, 'HowICooked']);
+  await page.locator('.bar').getByRole('button', { name: 'Publish yours' }).waitFor();
+  await page.locator('.views').getByRole('button', { name: 'Gallery', exact: true }).click();
   assert.deepEqual(await cards.evaluateAll(links => links.map(a => a.getAttribute('href'))), traces.map(row => `/t/${row.id}`));
   await page.locator(`.gal a.gcard[href="/t/${ids[1]}"]`).click();
   await page.waitForURL(url => url.pathname === `/t/${ids[1]}`);
@@ -329,6 +334,16 @@ await test('both ways into the Gallery list every featured run, and a card opens
   await page.locator('main.stage').waitFor();
   assert.equal(new URL(page.url()).pathname, `/t/${ids[1]}`);
   assert.deepEqual(problems, []);
+
+  const home = await open(t, '/');
+  await home.page.getByRole('button', { name: `Explore all ${traces.length} live recipes` }).click();
+  assert.deepEqual(await home.page.locator('.gal a.gcard').evaluateAll(links => links.map(a => a.getAttribute('href'))), traces.map(row => `/t/${row.id}`));
+  await home.page.locator(`.gal a.gcard[href="/t/${ids[0]}"]`).click();
+  await home.page.locator('.demo main.stage').waitFor();
+  assert.equal(await home.page.locator('.runhead h2').getAttribute('title'), 'Gallery run one');
+  assert.equal(new URL(home.page.url()).pathname, '/');
+  assert.equal(await home.page.locator('.hero h1').count(), 1);
+  assert.deepEqual(home.problems, []);
 });
 
 await test('the entry row fits five featured runs with no sideways overflow on a laptop, a small window and a phone', async t => {
@@ -341,7 +356,8 @@ await test('the entry row fits five featured runs with no sideways overflow on a
   for (const device of [DESKTOP, { viewport: { width: 1100, height: 800 } }, PHONE]) {
     const { page, problems } = await open(t, '/', device);
     await page.locator('.flag-runs li').nth(4).waitFor();
-    assert.equal(await page.locator('.flag h1').innerText(), 'Show how you cooked it.');
+    assert.equal((await page.locator('.hero h1').innerText()).replace(/\s+/g, ' '), 'Share the recipe behind your AI build.');
+    assert.deepEqual(await page.locator('.hero').evaluate(hero => [hero.scrollWidth - hero.clientWidth, [...hero.querySelectorAll('.hero-in > *')].every(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })]), [0, true]);
     assert.equal(await page.locator('.static').count(), 0);
     const fit = await page.evaluate(() => {
       const shelf = document.querySelector('.flag-runs'), box = shelf.getBoundingClientRect(), flag = document.querySelector('.flag');
@@ -358,21 +374,215 @@ await test('the entry row fits five featured runs with no sideways overflow on a
   }
 });
 
-await test('the home page opens the gallery from its second button, and the footer reaches About with its words', async t => {
+await test('the home page leads with real install commands, an agent prompt and a log drop, then its live examples and footer', async t => {
   const { page, problems } = await open(t, '/');
-  await page.getByRole('button', { name: 'Drop a session log' }).waitFor();
-  await page.getByRole('button', { name: 'Browse the gallery' }).click();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const commands = [`curl -fsSL ${server.origin}/install.sh | sh`, `"$HOME/.local/bin/howicooked" publish --endpoint ${server.origin}`];
+  assert.deepEqual(commands, [installCommand(server.origin), publishCommand(server.origin)]);
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.palette, getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toUpperCase(), document.querySelector('meta[name=theme-color]').content]), ['sky', '#C9DCFF', '#C9DCFF']);
+  assert.deepEqual(await page.locator('.stk-bezel i').evaluateAll(notes => notes.map(note => note.textContent)), ['Checkpoint']);
+  assert.deepEqual(await page.locator('.inst-code code').allInnerTexts(), commands);
+  assert.deepEqual(await page.locator('.bar > .sitenav a').evaluateAll(links => links.map(a => [a.textContent, a.getAttribute('href')])), [['Examples', '/#examples'], ['Proof Boards', '/boards'], ['Agent docs', '/SKILL.md']]);
+  assert.deepEqual(await page.locator('.bar .acts > :is(a, button):visible').allInnerTexts(), ['Drop a log', 'Install']);
+  assert.equal(await page.locator('.bar .seal, .bar .sharebtn, .hero .btn.solid').count(), 0);
+  await page.locator('.inst-copy').click();
+  await page.locator('.inst-copy.copied').getByText('Copied!').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), commands.join('\n'));
+  await page.getByRole('tab', { name: 'Point your agent' }).click();
+  const prompt = `Read ${server.origin}/SKILL.md and publish my latest coding-agent session to HowICooked.`;
+  assert.deepEqual(await page.locator('.inst-code code').allInnerTexts(), [prompt]);
+  await page.locator('.inst-copy').click();
+  await page.locator('.inst-copy.copied').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), prompt);
+  const installer = await fetch(server.origin + '/install.sh'), skill = await fetch(server.origin + '/SKILL.md');
+  assert.deepEqual([installer.status, skill.status], [200, 200]);
+  assert.match(await installer.text(), /ln -s "\$target\/packages\/cli\/dist\/bin\.js" "\$bin\/howicooked"/);
+  assert.ok((await skill.text()).includes(commands[1]));
+  assert.deepEqual(await page.locator('.hero-trust li').allInnerTexts(), ['Log text scrubbed on your machine', 'No login', 'SHA-256 re-checked in every browser']);
+
+  await page.locator('.hero').getByRole('button', { name: 'Drop a .jsonl log' }).click();
+  await page.locator('.modal input[type=file]').waitFor({ state: 'attached' });
+  await page.keyboard.press('Escape');
+  await page.locator('.hero').getByRole('button', { name: 'Explore live builds' }).click();
+  await page.waitForFunction(() => Math.abs(document.querySelector('#examples').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom) < 2);
+  assert.match(await page.locator('.flag-eye').innerText(), /^LIVE EXAMPLES/i);
+  assert.equal(await page.locator('.demo .seal').count(), 1);
+  await page.locator('.demo').getByRole('button', { name: 'Gallery', exact: true }).click();
   const { traces } = await (await fetch(server.origin + '/api/traces')).json();
   assert.equal(await page.locator('.gal a.gcard').count(), traces.length);
   assert.match(await page.locator('.gal .gtag').first().innerText(), /^01 · \S/);
-  await page.locator('.foot').getByRole('link', { name: 'About' }).click();
+  assert.equal(await page.locator('.foot').count(), 1);
+  await page.locator('.land-foot .foot').getByRole('link', { name: 'About' }).click();
   await page.waitForURL(url => url.pathname === '/about');
   await page.locator('.doc h1').waitFor();
   assert.equal(await page.locator('.doc h1').innerText(), 'About HowICooked');
   assert.equal(await page.title(), 'About HowICooked · HowICooked');
   assert.deepEqual(await page.locator('.foot a').evaluateAll(links => links.map(a => a.getAttribute('href')).slice(0, 4)), ['/about', '/privacy', '/contact', '/llms.txt']);
   assert.equal(await page.locator('link[rel=alternate][type="text/markdown"]').getAttribute('href'), '/llms.txt');
+  await page.locator('.bar').getByRole('link', { name: 'Install' }).click();
+  await page.waitForURL(url => url.pathname === '/');
+  await page.locator('.inst:focus').waitFor();
   assert.deepEqual(problems, []);
+
+  const cream = await open(t, '/?palette=cream');
+  await cream.page.locator('.hero h1').waitFor();
+  assert.deepEqual(await cream.page.evaluate(() => [document.documentElement.dataset.palette, getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toUpperCase()]), ['cream', '#F7F5EE']);
+  assert.deepEqual(cream.problems, []);
+});
+
+const PRODUCTION = (await readFile(new URL('../../../README.md', import.meta.url), 'utf8')).match(/https:\/\/howicooked\.[a-z0-9-]+\.workers\.dev/)[0];
+await test('at the production address the install commands show whole, in the app and without JavaScript, on a desktop, a laptop and a phone', async t => {
+  const lines = [installCommand(PRODUCTION), publishCommand(PRODUCTION)];
+  for (const device of [DESKTOP, { viewport: { width: 1280, height: 650 } }, PHONE]) for (const javaScriptEnabled of [true, false]) {
+    const context = await browser.newContext({ ...device, javaScriptEnabled }), page = await context.newPage(), where = `${device.viewport.width}x${device.viewport.height}${javaScriptEnabled ? '' : ' without JavaScript'}`;
+    t.after(() => context.close());
+    // WHY: the box has to hold the address people will really copy, so the production host is answered by the test server and nothing leaves this machine.
+    await context.route(PRODUCTION + '/**', async route => {
+      const url = new URL(route.request().url()), response = await route.fetch({ url: server.origin + url.pathname + url.search });
+      if (!(response.headers()['content-type'] ?? '').startsWith('text/html')) return route.fulfill({ response });
+      return route.fulfill({ response, body: (await response.text()).replaceAll(server.origin, PRODUCTION) });
+    });
+    await page.goto(PRODUCTION + '/');
+    const box = page.locator(javaScriptEnabled ? '.inst-code' : '.static pre');
+    await box.waitFor();
+    const fit = () => box.evaluate(pre => {
+      const inner = pre.getBoundingClientRect(), rows = [...pre.querySelectorAll('code')].map(code => { const range = document.createRange(); range.selectNodeContents(code); return [...range.getClientRects()]; });
+      return { text: pre.innerText.trim(), page: document.documentElement.scrollWidth - innerWidth, hidden: pre.scrollWidth - pre.clientWidth, inside: rows.flat().every(r => r.left >= inner.left && r.right <= inner.right + 0.5) && inner.left >= 0 && inner.right <= innerWidth, rows: rows.map(row => new Set(row.map(r => Math.round(r.top))).size) };
+    });
+    const cli = await fit();
+    assert.deepEqual({ ...cli, rows: undefined }, { text: lines.join('\n'), page: 0, hidden: 0, inside: true, rows: undefined }, where);
+    if (!javaScriptEnabled) { assert.equal(await page.locator('.hero').count(), 0, where); continue; }
+    if (device !== PHONE) assert.deepEqual(cli.rows, [1, 1], `${where}: a command wraps`);
+    await page.getByRole('tab', { name: 'Point your agent' }).click();
+    assert.deepEqual({ ...await fit(), rows: undefined }, { text: agentPrompt(PRODUCTION), page: 0, hidden: 0, inside: true, rows: undefined }, where);
+  }
+});
+
+await test('the install tabs follow the arrow, Home and End keys and keep one tab stop', async t => {
+  const { page, problems } = await open(t, '/');
+  const tabs = () => page.locator('.inst-tabs [role=tab]').evaluateAll(all => all.map(tab => [tab.textContent, tab.getAttribute('aria-selected'), tab.tabIndex, tab === document.activeElement]));
+  const cli = ['Install CLI', 'true', 0, true], agent = ['Point your agent', 'true', 0, true];
+  await page.getByRole('tab', { name: 'Install CLI' }).focus();
+  for (const [key, selected] of [['ArrowRight', agent], ['ArrowRight', cli], ['ArrowLeft', agent], ['Home', cli], ['End', agent], ['ArrowLeft', cli]]) {
+    await page.keyboard.press(key);
+    const now = await tabs();
+    assert.deepEqual(now.find(tab => tab[1] === 'true'), selected, key);
+    assert.deepEqual(now.filter(tab => tab[1] !== 'true').map(tab => tab.slice(1)), [['false', -1, false]], key);
+    assert.equal(await page.locator('#inst-panel').getAttribute('aria-labelledby'), selected === cli ? 'inst-cli' : 'inst-agent');
+    assert.equal(await page.locator('.inst-code code').count(), selected === cli ? 2 : 1, key);
+  }
+  assert.deepEqual(problems, []);
+});
+
+await test('on the home page Examples, Explore, Install and the logo move around the page without restarting the replay', async t => {
+  const { page, problems, requested } = await open(t, '/');
+  const stage = await page.locator('.demo main.stage').elementHandle(), pos = page.locator('.demo .ctl .pos');
+  const atExamples = () => page.waitForFunction(() => Math.abs(document.querySelector('#examples').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom) < 2);
+  const atTop = () => page.waitForFunction(() => document.querySelector('.land').scrollTop === 0 && scrollY === 0);
+  await page.locator('.hero').getByRole('button', { name: 'Explore live builds' }).click();
+  await atExamples();
+  const before = await pos.innerText(), [at, of] = before.match(/\d+/g).map(Number);
+  await page.keyboard.press(at < of ? 'ArrowRight' : 'ArrowLeft');
+  await page.waitForFunction(text => document.querySelector('.demo .ctl .pos').innerText !== text, before);
+  const step = await pos.innerText(), loads = () => requested.filter(request => /^\/(?:t\/[^/]+\.json|api\/traces)$/.test(new URL(request.url()).pathname)).length, loaded = loads();
+  const same = async label => { assert.equal(await stage.evaluate(node => node.isConnected), true, `${label} rebuilt the example`); assert.equal(await pos.innerText(), step, label); assert.equal(loads(), loaded, `${label} fetched the example again`); assert.equal(new URL(page.url()).pathname, '/'); };
+
+  await page.locator('.bar').getByRole('link', { name: 'HowICooked home' }).click();
+  await atTop(); await same('the logo');
+  await page.locator('.bar .sitenav').getByRole('link', { name: 'Examples' }).click();
+  await atExamples(); await same('Examples');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'examples');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => !!document.activeElement.closest('#examples .flag-runs')), true, 'Tab after Examples does not land in the examples');
+  await page.locator('.bar').getByRole('link', { name: 'Install' }).click();
+  await page.locator('.inst:focus').waitFor();
+  await atTop(); await same('Install');
+  await page.locator('.hero').getByRole('button', { name: 'Explore live builds' }).click();
+  await atExamples(); await same('Explore live builds');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'examples');
+  assert.deepEqual(problems, []);
+});
+
+await test('on a phone the example row stays where it was scrolled when a build is picked, and Share keeps its name', async t => {
+  const { traces } = await (await fetch(server.origin + '/api/traces')).json();
+  const { page, problems } = await open(t, '/', PHONE);
+  const pill = page.locator('.flag-runs li a').nth(3), strip = page.locator('.flag-runs ul');
+  await pill.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(350);
+  const before = await strip.evaluate(list => list.scrollLeft), was = await pill.boundingBox();
+  assert.ok(before > 0 && was.x >= 0 && was.x + was.width <= PHONE.viewport.width, 'the fourth build was not scrolled into view');
+  await pill.tap();
+  await page.locator(`.runhead h2[title=${JSON.stringify(traces[3].title)}]`).waitFor();
+  await page.waitForTimeout(350);
+  const now = await pill.boundingBox();
+  assert.equal(await pill.getAttribute('aria-current'), 'page');
+  assert.ok(Math.abs(await strip.evaluate(list => list.scrollLeft) - before) <= 1 && Math.abs(now.x - was.x) <= 1, `the row jumped from ${was.x} to ${now.x}`);
+
+  const share = page.locator('.demo').getByRole('button', { name: 'Share', exact: true });
+  assert.equal(await share.count(), 1);
+  assert.equal(await share.locator('.wide').isVisible(), false);
+  await share.tap();
+  await page.getByRole('dialog').waitFor();
+  assert.deepEqual(problems, []);
+});
+
+await test('a build that fails to load leaves the open example in place beside a retry, and an empty site offers no Examples', async t => {
+  const { traces } = await (await fetch(server.origin + '/api/traces')).json(), second = traces[1];
+  const { page, problems } = await open(t, '/');
+  const stage = await page.locator('.demo main.stage').elementHandle(), opened = await page.locator('.runhead h2').getAttribute('title');
+  await page.route(`**/t/${second.id}.json`, route => route.fulfill({ status: 503, body: 'down' }), { times: 1 });
+  await page.locator('.flag-runs li a').nth(1).click();
+  const alert = page.locator('.demo [role=alert]');
+  await alert.waitFor();
+  assert.ok((await alert.innerText()).includes(second.title));
+  assert.equal(await stage.evaluate(node => node.isConnected), true);
+  assert.deepEqual([await page.locator('.runhead h2').getAttribute('title'), await page.locator('.flag-runs li').count(), await page.locator('.flag-runs a[aria-current=page]').getAttribute('href')], [opened, 5, `/t/${traces[0].id}`]);
+  await page.getByRole('button', { name: `Explore all ${traces.length} live recipes` }).waitFor();
+  await alert.getByRole('button', { name: 'Try again' }).click();
+  await page.locator(`.runhead h2[title=${JSON.stringify(second.title)}]`).waitFor();
+  assert.equal(await alert.count(), 0);
+  assert.deepEqual(problems.filter(item => !item.includes('503')), []);
+
+  const context = await browser.newContext(DESKTOP), empty = await context.newPage();
+  t.after(() => context.close());
+  await empty.route('**/api/traces', route => route.fulfill({ json: { traces: [] } }));
+  await empty.goto(server.origin + '/');
+  await empty.locator('.inst-code').waitFor();
+  await empty.waitForLoadState('networkidle');
+  assert.deepEqual(await empty.locator('.bar .sitenav a').allInnerTexts(), ['Proof Boards', 'Agent docs']);
+  assert.deepEqual([await empty.getByRole('button', { name: 'Explore live builds' }).count(), await empty.locator('#examples').count(), await empty.locator('.foot').count()], [0, 0, 1]);
+  await empty.setViewportSize({ width: 390, height: 844 });
+  await empty.getByRole('button', { name: 'More actions' }).click();
+  assert.deepEqual(await empty.locator('.actmenu [role=menuitem] b').allInnerTexts(), ['Proof Boards', 'Drop a log']);
+});
+
+await test('the footer wordmark keeps the header\'s colours, and reduced motion holds the hero stickers still', async t => {
+  const { page, problems } = await open(t, '/');
+  await page.locator('.land-foot .wordmark').waitFor();
+  const ink = at => page.locator(at).evaluate(mark => [getComputedStyle(mark).color, getComputedStyle(mark.querySelector('span')).color, getComputedStyle(mark.querySelector('span')).backgroundColor]);
+  assert.deepEqual(await ink('.land-foot .wordmark'), await ink('.bar .wordmark'));
+  const bob = target => target.locator('.stk > *').evaluateAll(stickers => [...new Set(stickers.map(sticker => getComputedStyle(sticker).animationName))]);
+  assert.deepEqual(await bob(page), ['stk-bob']);
+  assert.deepEqual(problems, []);
+  const context = await browser.newContext({ ...DESKTOP, reducedMotion: 'reduce' }), still = await context.newPage();
+  t.after(() => context.close());
+  await still.goto(server.origin + '/');
+  await still.locator('.stk-seal').waitFor();
+  assert.deepEqual(await bob(still), ['none']);
+});
+
+await test('every view shows one site footer, on the home page and on a build of its own', async t => {
+  const { traces } = await (await fetch(server.origin + '/api/traces')).json();
+  for (const path of ['/', `/t/${traces[0].id}`]) {
+    const { page, problems } = await open(t, path);
+    await page.locator('main.stage').waitFor();
+    for (const view of ['Read Recipe', 'Gallery', 'Time Machine']) {
+      await page.locator('.views').getByRole('button', { name: view, exact: true }).click();
+      await page.locator(view === 'Read Recipe' ? '.rcp-in' : view === 'Gallery' ? '.gal' : 'main.stage').waitFor();
+      assert.equal(await page.locator('.foot').count(), path === '/' || view !== 'Time Machine' ? 1 : 0, `${path} ${view}`);
+    }
+    assert.deepEqual(problems, []);
+  }
 });
 
 await test('the diff inspector keeps a gap between file tabs', async t => {
@@ -390,7 +600,13 @@ await test('the diff inspector keeps a gap between file tabs', async t => {
 });
 
 await test('short desktop windows keep a visible checkpoint frame and unknown paths stay on Not found after mount', async t => {
-  const { page, problems } = await open(t, '/', { viewport: { width: 1280, height: 650 } });
+  const home = await open(t, '/', { viewport: { width: 1280, height: 650 } });
+  await home.page.locator('.hero').getByRole('button', { name: 'Explore live builds' }).click();
+  await home.page.waitForFunction(() => Math.abs(document.querySelector('#examples').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom) < 2);
+  const shown = await home.page.locator('.shot .frame').boundingBox();
+  assert.ok(shown && shown.width >= 200 && shown.height >= 120 && shown.y >= 60 && shown.y + shown.height <= 650, `expected the example's frame on screen at 1280x650, got ${JSON.stringify(shown)}`);
+  assert.deepEqual(home.problems, []);
+  const { page, problems } = await open(t, `/t/${filmId}`, { viewport: { width: 1280, height: 650 } });
   await page.locator('.shot .frame').waitFor();
   const box = await page.locator('.shot .frame').boundingBox();
   assert.ok(box && box.width >= 200 && box.height >= 120, `expected visible frame at 1280x650, got ${JSON.stringify(box)}`);

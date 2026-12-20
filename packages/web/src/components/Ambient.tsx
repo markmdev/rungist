@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 
 const VERTEX = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
 const FRAGMENT = `precision mediump float;
-uniform vec2 r;uniform float t;
+uniform vec2 r;uniform float t;uniform vec3 base,sun,sky;
 float beams(vec2 d,float lean,float phase){
   float a=atan(d.y,d.x),s=0.;
   for(int i=0;i<4;i++){float k=float(i);float c=lean+.19*k+.05*sin(t*.11+k*1.7+phase);s+=(.45+.55*sin(k*2.1+t*.06+phase))/(1.+70.*(a-c)*(a-c));}
@@ -14,8 +14,8 @@ void main(){
   vec2 w=q-vec2(-asp-.12,1.18),c=q-vec2(asp+.14,-1.2);
   float warm=exp(-length(w)*1.55)*(.5+.7*beams(w,-.62,0.));
   float cool=exp(-length(c)*1.5)*(.5+.7*beams(c,2.42,2.4));
-  vec3 col=mix(vec3(.969,.961,.933),vec3(1.,.90,.72),min(warm*.46,.5));
-  col=mix(col,vec3(.84,.90,1.),min(cool*.34,.4));
+  vec3 col=mix(base,sun,min(warm*.46,.5));
+  col=mix(col,sky,min(cool*.34,.4));
   col+=(grain(gl_FragCoord.xy+fract(t)*61.)-.5)/220.;
   gl_FragColor=vec4(col,1.);
 }`;
@@ -36,7 +36,11 @@ function light(canvas: HTMLCanvasElement): (() => void) | undefined {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   const at = gl.getAttribLocation(program, 'p');
   gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-  const size = gl.getUniformLocation(program, 'r'), time = gl.getUniformLocation(program, 't');
+  const size = gl.getUniformLocation(program, 'r'), time = gl.getUniformLocation(program, 't'), tokens = getComputedStyle(document.documentElement);
+  for (const [name, token] of [['base', '--bg'], ['sun', '--glow-warm'], ['sky', '--glow-cool']] as const) {
+    const hex = Number.parseInt(tokens.getPropertyValue(token).trim().slice(1), 16);
+    gl.uniform3f(gl.getUniformLocation(program, name), (hex >> 16) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255);
+  }
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   let frame = 0;
   const draw = (now: number) => {
