@@ -41,7 +41,21 @@ for (const asset of bundle.assets) {
 const admin = process.env.RUNGIST_ADMIN_TOKEN, boardKey = process.env.RUNGIST_BOARD_KEY;
 if (o.board && !boardKey) throw new Error('--board needs RUNGIST_BOARD_KEY.');
 const published = await send('/api/traces', { method: 'POST', body: canonicalJson(bundle), headers: { 'Content-Type': 'application/json', ...(admin ? { 'X-Admin-Token': admin } : {}), ...(o.board ? { 'X-Board-Slug': o.board, 'X-Board-Token': boardKey } : {}) } });
-if (published.status === 409 && published.body.error === 'TRACE_EXISTS') { console.log(`Already published: ${new URL(`/t/${id}`, origin).href}`); process.exit(0); }
-if (published.status !== 201 || published.body.id !== id || published.body.rootHash !== rootHash) throw new Error(`Publishing failed (HTTP ${published.status} ${published.body.error ?? ''}).`);
-if (o['save-token']) await writeFile(o['save-token'], `${published.body.manageToken}\n`, { mode: 0o600 });
-console.log(`${new URL(`/t/${id}`, origin).href}\n${admin ? 'Listed as featured.' : 'Unlisted: set RUNGIST_ADMIN_TOKEN to feature it.'}${o.board ? ` On board ${o.board}.` : ''}\nManage token: ${o['save-token'] ? `saved to ${o['save-token']}` : 'not saved (pass --save-token to keep it)'}`);
+const url = new URL(`/t/${id}`, origin).href;
+let attached;
+if (published.status === 409 && published.body.error === 'TRACE_EXISTS') {
+  console.log(`Already published: ${url}`);
+  if (o.board) {
+    const linked = await send(`/api/boards/${encodeURIComponent(o.board)}/traces`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Board-Token': boardKey }, body: JSON.stringify({ id }) });
+    if ([200, 201].includes(linked.status) && linked.body.id === id) attached = linked.body.slug;
+  }
+} else {
+  if (published.status !== 201 || published.body.id !== id || published.body.rootHash !== rootHash) throw new Error(`Publishing failed (HTTP ${published.status} ${published.body.error ?? ''}).`);
+  attached = published.body.board?.slug;
+  if (o['save-token']) await writeFile(o['save-token'], `${published.body.manageToken}\n`, { mode: 0o600 });
+  console.log(`${url}\n${admin ? 'Listed as featured.' : 'Unlisted: set RUNGIST_ADMIN_TOKEN to feature it.'}\nManage token: ${o['save-token'] ? `saved to ${o['save-token']}` : 'not saved (pass --save-token to keep it)'}`);
+}
+if (o.board && attached !== o.board) {
+  console.error('The run was published, but the server did not add it to the board.');
+  process.exitCode = 1;
+} else if (o.board) console.log(`On board ${o.board}.`);

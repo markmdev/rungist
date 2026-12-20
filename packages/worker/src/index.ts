@@ -100,7 +100,7 @@ async function publish(request: Request, url: URL, env: Env): Promise<Response> 
     return fail(422, 'ASSET_MISSING');
   }
   const base = `${url.origin}/t/${id}`;
-  const onBoard = board && results.at(-1)!.results.length ? { board: { slug: board, url: `${url.origin}/b/${board}` } } : {};
+  const onBoard = board && results.at(-1)!.results.length ? { board: { slug: board.slug, url: `${url.origin}/b/${board.slug}` } } : {};
   return json({ id, url: base, jsonUrl: `${base}.json`, mdUrl: `${base}.md`, rootHash, manageToken, ...onBoard }, 201);
 }
 async function deleteTrace(request: Request, env: Env, id: string): Promise<Response> {

@@ -20,33 +20,36 @@ export function factColumns(facts: TraceFacts): (number | null)[] {
   const { scrub, nexus } = facts;
   return [scrub.secrets, scrub.secrets + scrub.identities + scrub.paths, scrub.withheldOutputs, nexus ? nexus.usage.freshInputTokens : null, nexus ? nexus.usage.cacheReadTokens : null];
 }
-async function holdsBoard(request: Request, env: Env, slug: string): Promise<boolean | undefined> {
+interface BoardTarget { slug: string; publishHash: string }
+async function boardAccess(request: Request, env: Env, slug: string): Promise<BoardTarget | false | undefined> {
   const row = await env.DB.prepare('SELECT publish_token_hash FROM boards WHERE slug = ?').bind(slug).first<{ publish_token_hash: string }>();
   if (!row) return;
   const token = request.headers.get('X-Board-Token');
-  return (!!token && boardToken.test(token) && equalHashes(await sha256(token), row.publish_token_hash)) || await admin(request, env);
+  if ((token && boardToken.test(token) && equalHashes(await sha256(token), row.publish_token_hash)) || await admin(request, env)) return { slug, publishHash: row.publish_token_hash };
+  return false;
 }
-async function writableBoard(request: Request, env: Env, slug: string): Promise<void> {
-  const held = validSlug(slug) ? await holdsBoard(request, env, slug) : undefined;
+async function writableBoard(request: Request, env: Env, slug: string): Promise<BoardTarget> {
+  const held = validSlug(slug) ? await boardAccess(request, env, slug) : undefined;
   if (held === undefined) throw new RequestError(404, 'BOARD_NOT_FOUND');
   if (!held) throw new RequestError(403, 'FORBIDDEN');
+  return held;
 }
-export async function publishTarget(request: Request, env: Env): Promise<string | undefined> {
+export async function publishTarget(request: Request, env: Env): Promise<BoardTarget | undefined> {
   const slug = request.headers.get('X-Board-Slug');
   if (slug === null) {
     if (request.headers.has('X-Board-Token')) throw new RequestError(400, 'BOARD_SLUG_REQUIRED');
     return;
   }
-  await writableBoard(request, env, slug);
+  const board = await writableBoard(request, env, slug);
   const { n } = (await env.DB.prepare('SELECT count(*) AS n FROM board_traces WHERE board_slug = ?').bind(slug).first<{ n: number }>())!;
   if (n >= MAX_BOARD_TRACES) throw new RequestError(409, 'BOARD_FULL');
-  return slug;
+  return board;
 }
-export function attachStatement(env: Env, slug: string, id: string): Statement {
+export function attachStatement(env: Env, { slug, publishHash }: BoardTarget, id: string): Statement {
   return env.DB.prepare(`INSERT INTO board_traces (board_slug, trace_id, added_at)
-    SELECT b.slug, t.id, ? FROM boards AS b, traces AS t WHERE b.slug = ? AND t.id = ? AND t.deleted_at IS NULL
+    SELECT b.slug, t.id, ? FROM boards AS b, traces AS t WHERE b.slug = ? AND b.publish_token_hash = ? AND t.id = ? AND t.deleted_at IS NULL
       AND (SELECT count(*) FROM board_traces WHERE board_slug = b.slug) < ${MAX_BOARD_TRACES}
-    ON CONFLICT(board_slug, trace_id) DO NOTHING RETURNING trace_id`).bind(new Date().toISOString(), slug, id);
+    ON CONFLICT(board_slug, trace_id) DO NOTHING RETURNING trace_id`).bind(new Date().toISOString(), slug, publishHash, id);
 }
 
 const field = (value: unknown, max: number, required: boolean): string | undefined => {
@@ -89,7 +92,7 @@ async function attachTrace(request: Request, env: Env, slug: string): Promise<Re
   checkLength(request, MAX_BOARD_BYTES);
   const limited = await allowed(request, env, 'link');
   if (limited) return limited;
-  await writableBoard(request, env, slug);
+  const board = await writableBoard(request, env, slug);
   const body = decodeJson(await readBytes(request, MAX_BOARD_BYTES)) as { id?: unknown } | null;
   const id = body?.id;
   if (typeof id !== 'string' || !isTraceId(id)) return fail(422, 'INVALID_TRACE_ID');
@@ -101,14 +104,16 @@ async function attachTrace(request: Request, env: Env, slug: string): Promise<Re
     await env.DB.prepare(`UPDATE traces SET secrets_scrubbed = ?, values_scrubbed = ?, outputs_withheld = ?, nexus_fresh_input_tokens = ?, nexus_cache_read_tokens = ?
       WHERE id = ? AND outputs_withheld IS NULL`).bind(...factColumns(traceFacts(JSON.parse(await stored.text()) as RunGistBundle)), id).run();
   }
-  if (await attachStatement(env, slug, id).first()) return json({ slug, id }, 201);
-  const present = await env.DB.prepare('SELECT 1 AS present FROM board_traces WHERE board_slug = ? AND trace_id = ?').bind(slug, id).first();
-  return present ? json({ slug, id }) : fail(409, 'BOARD_FULL');
+  if (await attachStatement(env, board, id).first()) return json({ slug, id }, 201);
+  const row = await env.DB.prepare('SELECT EXISTS (SELECT 1 FROM board_traces WHERE board_slug = boards.slug AND trace_id = ?) AS present FROM boards WHERE slug = ? AND publish_token_hash = ?')
+    .bind(id, slug, board.publishHash).first<{ present: number }>();
+  if (!row) return fail(404, 'BOARD_NOT_FOUND');
+  return row.present ? json({ slug, id }) : fail(409, 'BOARD_FULL');
 }
 async function detachTrace(request: Request, env: Env, slug: string, id: string): Promise<Response> {
   const limited = await allowed(request, env, 'link');
   if (limited) return limited;
-  const held = validSlug(slug) ? await holdsBoard(request, env, slug) : undefined;
+  const held = validSlug(slug) ? await boardAccess(request, env, slug) : undefined;
   if (held === undefined) return fail(404, 'BOARD_NOT_FOUND');
   if (!held) {
     const manage = request.headers.get('X-Manage-Token'), trace = await env.DB.prepare('SELECT manage_token_hash FROM traces WHERE id = ?').bind(id).first<{ manage_token_hash: string }>();

@@ -155,8 +155,8 @@ async function main(command: string | undefined, args: string[]): Promise<void> 
     const result = JSON.parse(await limitedText(res));
     if (result?.rootHash !== rootHash || result.id !== id || typeof result.manageToken !== 'string' || !/^[\w.-]{16,256}$/.test(result.manageToken)) throw new CliError('The server returned invalid publication metadata.');
     const url = new URL(`/t/${id}`, destination).href;
-    if (o.board && result.board?.slug !== o.board) throw new CliError('The run was published, but the server did not add it to the board.');
     console.log(`${url}\nJSON: ${url}.json\nMarkdown: ${url}.md\nmanageToken (shown once): ${result.manageToken}`);
+    if (o.board && result.board?.slug !== o.board) throw new CliError('The run was published, but the server did not add it to the board.');
     if (o.board) console.log(`Board: ${new URL(`/b/${o.board}`, destination).href}`);
     if (o['write-trailer']) git(repo, 'notes', '--ref=rungist', 'append', '-m', `RunGist: ${url}`, 'HEAD');
     return;

@@ -16,6 +16,7 @@ import type { Tab } from './components/Drawer.js';
 import { Check } from './components/icons.js';
 import { BoardPage, BoardsPage, NewBoardModal } from './components/Boards.js';
 import { Drop, ImportModal } from './components/Import.js';
+import type { BoardSelection } from './components/Import.js';
 import { PrCard } from './components/PrCard.js';
 import { RecipeView } from './components/RecipeView.js';
 import { ShareKitModal } from './components/ShareKitModal.js';
@@ -102,7 +103,7 @@ function Studio({ trace, check, featured, player, notify, onOpen, onHome, onBoar
 
 export function App({ router }: { router: Router }) {
   const { view, featured } = useSyncExternalStore(router.subscribe, router.snapshot);
-  const [importing, setImporting] = useState<{ open: boolean; board?: string }>({ open: false }), [creating, setCreating] = useState(false), [session, setSession] = useState<Drafting>(), [toast, setToast] = useState<{ text: string; n: number }>();
+  const [importing, setImporting] = useState<{ open: boolean; board?: BoardSelection }>({ open: false }), [creating, setCreating] = useState(false), [session, setSession] = useState<Drafting>(), [toast, setToast] = useState<{ text: string; n: number }>();
   const fade = useRef<ReturnType<typeof setTimeout>>(undefined);
   const notify = useCallback((text: string) => {
     setToast(t => ({ text, n: (t?.n ?? 0) + 1 }));
@@ -135,11 +136,11 @@ export function App({ router }: { router: Router }) {
     </div></div></>}
     {creating && <NewBoardModal onClose={() => setCreating(false)} onCreated={board => { boardKeys.set(board); setCreating(false); notify('Board created. You hold its publish key.'); go(`/b/${board.slug}`); }} />}
     {importing.open && <ImportModal session={session} {...(importing.board ? { board: importing.board } : {})} onSession={setSession} onClose={() => setImporting({ open: false })} onCopy={copy}
-      onPreview={bundle => { setImporting(now => ({ ...now, open: false })); router.preview(bundle); }}
-      onPublished={trace => {
+      onPreview={(bundle, board) => { setImporting({ open: false, board }); router.preview(bundle); }}
+      onPublished={(trace, boardRequested) => {
         if (trace.manageToken) manageTokens.set(trace.id, trace.manageToken);
         setImporting({ open: false }); setSession(undefined);
-        notify(trace.board ? 'Published to the board.' : 'Published. The link is live.');
+        notify(trace.board ? 'Published to the board.' : boardRequested ? 'Link published. Run not added to the board.' : 'Published. The link is live.');
         if (trace.board && location.pathname === `/b/${trace.board}`) void router.refresh(); else go(trace.board ? `/b/${trace.board}` : `/t/${trace.id}`);
       }} />}
     {toast && <div className="toast" role="status" key={toast.n}><Check /><span>{toast.text}</span></div>}
