@@ -26,7 +26,7 @@ const POSTER = /^[a-f0-9]{64}$/;
 const SHELF = 5;
 const follow = (run: () => void) => (e: MouseEvent) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); run(); };
 
-interface Props { featured: Featured[]; current: string; onOpen: (id: string) => void; onGallery: () => void }
+interface Props { featured: Featured[]; current: string | undefined; onOpen: (id: string) => void; onGallery: () => void }
 export function Flagships({ featured, current, onOpen, onGallery }: Props) {
   const runs = featured.slice(0, SHELF);
   return (
@@ -49,8 +49,8 @@ export function Flagships({ featured, current, onOpen, onGallery }: Props) {
   );
 }
 
-interface GalleryProps { featured: Featured[]; current: string | undefined; onOpen: (id: string) => void }
-export function Gallery({ featured, current, onOpen }: GalleryProps) {
+interface GalleryProps { featured: Featured[]; current: string | undefined; footer?: boolean; onOpen: (id: string) => void }
+export function Gallery({ featured, current, footer = true, onOpen }: GalleryProps) {
   return (
     <main className="gal" aria-labelledby="gal-title">
       <div className="gal-in">
@@ -74,7 +74,7 @@ export function Gallery({ featured, current, onOpen }: GalleryProps) {
             </li>
           ))}
         </ul>
-        <SiteFooter />
+        {footer && <SiteFooter />}
       </div>
     </main>
   );

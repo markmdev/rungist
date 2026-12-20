@@ -9,7 +9,7 @@ import { ProofCheck } from './proof.js';
 import type { Trace } from './proof.js';
 
 export interface Opened { trace: Trace; check: ProofCheck; key: number }
-export type View = { kind: 'loading' } | { kind: 'home'; example?: Opened } | { kind: 'missing' } | { kind: 'error'; detail: string } | ({ kind: 'trace' } & Opened)
+export type View = { kind: 'loading' } | { kind: 'home'; example?: Opened; failed?: string } | { kind: 'missing' } | { kind: 'error'; detail: string } | ({ kind: 'trace' } & Opened)
   | { kind: 'doc'; page: SitePageId } | { kind: 'boards'; boards: BoardSummary[] } | { kind: 'board'; detail: BoardDetail; check: BoardCheck } | { kind: 'board-missing' };
 export interface Shell { view: View; featured: Featured[] }
 
@@ -117,7 +117,11 @@ export class Router {
     }
     if (mine !== this.turn) return;
     if (!home) return this.show(next);
-    this.show(next.kind === 'trace' ? { kind: 'home', example: { trace: next.trace, check: next.check, key: next.key } } : { kind: 'home' }, this.state.view.kind === 'home');
+    const now = this.state.view, kept = now.kind === 'home' ? now.example : undefined;
+    if (next.kind === 'trace') return this.show({ kind: 'home', example: { trace: next.trace, check: next.check, key: next.key } }, now.kind === 'home');
+    if (!kept) return this.show({ kind: 'home', failed: id }, now.kind === 'home');
+    this.picked = kept.trace.id;
+    this.set({ view: { kind: 'home', example: kept, failed: id } });
   }
   private opened(trace: Trace): { kind: 'trace' } & Opened { return { kind: 'trace', trace, check: new ProofCheck(trace), key: ++this.shown }; }
   private show(view: View, inPlace = false): void {

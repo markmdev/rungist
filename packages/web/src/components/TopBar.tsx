@@ -24,7 +24,7 @@ export function SealButton({ proof, local, onSeal }: { proof: Proof; local: bool
 interface Current { id: string | undefined; title: string; local: boolean }
 interface Props {
   current?: Current; proof?: Proof; featured?: Featured[]; crumbs?: string[]; at?: 'home' | 'boards';
-  onOpen?: (id: string) => void; onHome: () => void; onBoards: () => void; onImport: () => void; onInstall: () => void; onExamples: () => void; onShare?: () => void; onSeal?: () => void;
+  onOpen?: (id: string) => void; onHome: () => void; onBoards: () => void; onImport: () => void; onInstall: () => void; onExamples?: () => void; onShare?: () => void; onSeal?: () => void;
 }
 export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen, onHome, onBoards, onImport, onInstall, onExamples, onShare, onSeal }: Props) {
   const [menu, setMenu] = useState(false), [more, setMore] = useState(false);
@@ -34,7 +34,7 @@ export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen,
   const act = (run: () => void) => () => { setMore(false); run(); };
   const site = (
     <nav className="sitenav wide" aria-label="Site">
-      <a href="/#examples" onClick={follow(onExamples)}>Examples</a>
+      {onExamples && <a href="/#examples" onClick={follow(onExamples)}>Examples</a>}
       <a href="/boards" aria-current={at === 'boards' ? 'page' : undefined} onClick={follow(onBoards)}>Proof Boards</a>
       <a href="/SKILL.md">Agent docs</a>
     </nav>
@@ -74,7 +74,7 @@ export function TopBar({ current, proof, featured = [], crumbs = [], at, onOpen,
         <button className="more" aria-label="More actions" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore(!more)}><Dots /></button>
         {more && (
           <div className="actmenu" role="menu">
-            <button role="menuitem" onClick={act(onExamples)}><b>Examples</b><small>Scrub a real build</small></button>
+            {onExamples && <button role="menuitem" onClick={act(onExamples)}><b>Examples</b><small>Scrub a real build</small></button>}
             <button role="menuitem" onClick={act(onBoards)}><b>Proof Boards</b><small>Runs grouped on one page</small></button>
             <button role="menuitem" onClick={act(onImport)}><b>{current ? 'Publish yours' : 'Drop a log'}</b><small>Scrub and publish a session</small></button>
             {onShare && <button role="menuitem" onClick={act(onShare)}><b>Share</b><small>Card, link, badge and PR receipt</small></button>}

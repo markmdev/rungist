@@ -1,6 +1,6 @@
 import { agentPrompt, installCommand, publishCommand, SITE } from '@rungist/core';
 import { useState } from 'react';
-import type { ReactNode, Ref } from 'react';
+import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import type { Featured } from '../lib/api.js';
 import { assetUrl } from '../lib/model.js';
 import { CopyButton } from './CopyButton.js';
@@ -13,22 +13,34 @@ const WAYS = {
 } as const;
 type Way = keyof typeof WAYS;
 
+const ORDER = Object.keys(WAYS) as Way[];
+
 function InstallBlock({ ref }: { ref: Ref<HTMLDivElement> }) {
   const [way, setWay] = useState<Way>('cli');
   const lines = way === 'cli' ? [installCommand(location.origin), publishCommand(location.origin)] : [agentPrompt(location.origin)];
+  const step = (e: KeyboardEvent<HTMLButtonElement>, from: number) => {
+    const to = e.key === 'ArrowRight' ? (from + 1) % ORDER.length : e.key === 'ArrowLeft' ? (from + ORDER.length - 1) % ORDER.length : e.key === 'Home' ? 0 : e.key === 'End' ? ORDER.length - 1 : undefined;
+    if (to === undefined) return;
+    e.preventDefault();
+    setWay(ORDER[to]);
+    const tab = e.currentTarget.parentElement?.children[to];
+    if (tab instanceof HTMLElement) tab.focus();
+  };
   return (
     <div className="inst" id="install" ref={ref} tabIndex={-1}>
       <div className="inst-top">
         <div className="inst-tabs" role="tablist" aria-label="How to install">
-          {(Object.keys(WAYS) as Way[]).map(key => <button key={key} role="tab" id={`inst-${key}`} aria-selected={way === key} aria-controls="inst-panel" onClick={() => setWay(key)}>{WAYS[key].tab}</button>)}
+          {ORDER.map((key, index) => <button key={key} role="tab" id={`inst-${key}`} tabIndex={way === key ? 0 : -1} aria-selected={way === key} aria-controls="inst-panel" onClick={() => setWay(key)} onKeyDown={e => step(e, index)}>{WAYS[key].tab}</button>)}
         </div>
         <span className="inst-leds" aria-hidden="true"><i /><i /><i /></span>
       </div>
-      <div className="inst-body" role="tabpanel" id="inst-panel" aria-labelledby={`inst-${way}`}>
+      <div role="tabpanel" id="inst-panel" aria-labelledby={`inst-${way}`}>
         <pre className={`inst-code ${way}`}>{lines.map(line => <code key={line}>{line}</code>)}</pre>
-        <CopyButton key={way} className="inst-copy" text={lines.join('\n')} label={WAYS[way].copy} done="Copied!" />
+        <div className="inst-foot">
+          <p className="inst-note">{WAYS[way].note}</p>
+          <CopyButton key={way} className="inst-copy" text={lines.join('\n')} label={WAYS[way].copy} done="Copied!" />
+        </div>
       </div>
-      <p className="inst-note">{WAYS[way].note}</p>
     </div>
   );
 }
@@ -41,14 +53,14 @@ function Stickers({ featured }: { featured: Featured[] }) {
       {card && <span className="stk-card"><img src={assetUrl(card.primary_asset!)} alt="" loading="lazy" decoding="async" /><i>checkpoint</i></span>}
       <span className="stk-tabs"><i>Step 1</i><i>Step 4</i><i>Step 8</i></span>
       <span className="stk-play"><Play /></span>
-      {shots[0] && <span className="stk-bezel"><img src={assetUrl(shots[0].primary_asset!)} alt="" loading="lazy" decoding="async" /><i><b /><b /><b />Step 13 · checkpoint</i></span>}
+      {shots[0] && <span className="stk-bezel"><img src={assetUrl(shots[0].primary_asset!)} alt="" loading="lazy" decoding="async" /><i><b /><b /><b />Checkpoint</i></span>}
       <span className="stk-seal"><Check />sha-256 unaltered</span>
       <span className="stk-diff"><b>+ prompt</b><b>+ diff</b><b>+ checkpoint</b></span>
     </div>
   );
 }
 
-interface Props { featured: Featured[]; install: Ref<HTMLDivElement>; scroller: Ref<HTMLDivElement>; onImport: () => void; onExamples: () => void; children?: ReactNode }
+interface Props { featured: Featured[]; install: Ref<HTMLDivElement>; scroller: Ref<HTMLDivElement>; onImport: () => void; onExamples?: () => void; children?: ReactNode }
 export function Landing({ featured, install, scroller, onImport, onExamples, children }: Props) {
   const [lead, rest] = SITE.headline.split('recipe');
   return (
@@ -61,7 +73,7 @@ export function Landing({ featured, install, scroller, onImport, onExamples, chi
           <p className="hero-sub">{SITE.pitch}</p>
           <InstallBlock ref={install} />
           <div className="hero-acts">
-            {children ? <button className="btn" onClick={onExamples}>Explore live builds<span aria-hidden="true"> ↓</span></button> : null}
+            {onExamples && <button className="btn" onClick={onExamples}>Explore live builds<span aria-hidden="true"> ↓</span></button>}
             <button className="btn" onClick={onImport}><Upload />Drop a .jsonl log</button>
           </div>
           <ul className="hero-trust">{SITE.trust.map(line => <li key={line}><Check />{line}</li>)}</ul>

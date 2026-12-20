@@ -1,4 +1,4 @@
-import { agentPrompt, cell, inlineParts, installCommand, ISSUES_URL, MAX_ASSET_BYTES, MAX_ASSETS, MAX_BUNDLE_BYTES, MAX_STEPS, MAX_VIDEO_BYTES, publishCommand, renderMarkdown, sha256, SITE, SITE_PAGES, sitePageMarkdown } from '@rungist/core';
+import { agentPrompt, cell, inlineParts, installCommand, INSTALLED_CLI, ISSUES_URL, MAX_ASSET_BYTES, MAX_ASSETS, MAX_BUNDLE_BYTES, MAX_STEPS, MAX_VIDEO_BYTES, publishCommand, renderMarkdown, sha256, SITE, SITE_PAGES, sitePageMarkdown } from '@rungist/core';
 import type { RunGistBundle, SitePage } from '@rungist/core';
 import { checkLength, readBytes, RequestError, SAFE_HEADERS } from './http.js';
 import type { Env } from './platform.js';
@@ -89,7 +89,8 @@ export function llmsText(site: SiteFacts): string {
     `- [API catalog](${origin}/.well-known/api-catalog) and [agent skills index](${origin}/.well-known/agent-skills/index.json)`,
     `- Send \`Accept: text/markdown\` to \`${origin}/\`, \`/t/<id>\`, \`/b/<slug>\`, \`/about\`, \`/contact\` or \`/privacy\` to get Markdown in place of HTML`, '',
     '## Install and publish', '',
-    '```sh', installCommand(origin), 'howicooked publish --dry-run', publishCommand(origin), `howicooked verify ${origin}/t/<id>`, '```', '',
+    '```sh', installCommand(origin), `${INSTALLED_CLI} publish --dry-run`, publishCommand(origin), `${INSTALLED_CLI} verify ${origin}/t/<id>`, '```', '',
+    'The installer links `howicooked` into `~/.local/bin`. Once that folder is on your `PATH`, plain `howicooked` works too.', '',
     ...examples(site), '',
     '## About', '',
     `- [About](${origin}/about), [Privacy](${origin}/privacy), [Contact](${origin}/contact)`,
@@ -108,9 +109,10 @@ export function skillText(site: SiteFacts): string {
     '## Install', '',
     '```sh', installCommand(origin), '```', '',
     'Needs `git`, `npm` and Node.js 22 or newer. It installs `howicooked` (and `rungist`, the same command) into `~/.local/bin`.', '',
+    `A shell that was open before the install may not have that folder on \`PATH\`, so call the command as \`${INSTALLED_CLI}\` right after installing. The shorter \`howicooked\` used further down works once \`~/.local/bin\` is on \`PATH\`.`, '',
     '## Publish a session', '',
     'Run these in the repository the session worked in.', '',
-    '```sh', 'howicooked publish --dry-run', `howicooked publish --endpoint ${origin} --title "What was built" --summary "One line on how"`, '```', '',
+    '```sh', `${INSTALLED_CLI} publish --dry-run`, `${publishCommand(origin)} --title "What was built" --summary "One line on how"`, '```', '',
     '- `--dry-run` builds and scrubs the recipe, prints what was removed and uploads nothing. Run it first.',
     '- With no path, `publish` picks the most recent session whose working folder is inside this repository. Codex keeps sessions in `~/.codex/sessions/` (or `$CODEX_HOME/sessions`) and Claude Code in `~/.claude/projects/` (or `$CLAUDE_CONFIG_DIR/projects`), as `.jsonl` files.',
     '- To choose files yourself, pass them: `howicooked publish path/to/session.jsonl`.',

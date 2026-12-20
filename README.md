@@ -39,6 +39,7 @@ Requires Git and Node.js 22 or newer.
 
 ```sh
 curl -fsSL https://howicooked.markmorgan-dev.workers.dev/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 export RUNGIST_ENDPOINT=https://howicooked.markmorgan-dev.workers.dev
 
 rungist publish --title 'Build the feature' --dry-run --out run.json

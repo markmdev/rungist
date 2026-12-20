@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cacheReadShare, digestRows, NEXUS_SHARE_LABEL, SEAL_EXTENT, sealGeometry } from '@rungist/core';
+import { brandMarkSvg, cacheReadShare, digestRows, NEXUS_SHARE_LABEL, SEAL_EXTENT, sealGeometry } from '@rungist/core';
 
 // WHY: the Worker package exports only its entry, and this file runs from dist/tests, one level below the compiled module.
 const card = await import(new URL('../share-card.js', import.meta.url).href) as typeof import('../src/share-card.js');
@@ -38,6 +38,10 @@ await test('the trace card is a self-contained 1200×630 SVG built from the real
   assert.equal(new Set(ids(svg)).size, ids(svg).length);
   for (const href of hrefs(svg)) assert.ok(href.startsWith('#') && ids(svg).includes(href.slice(1)), href);
   for (const [, id] of svg.matchAll(/url\(#([^)]+)\)/g)) assert.ok(ids(svg).includes(id), id);
+  for (const sheet of [svg, renderBoardOgSvg(board, { host: 'rungist.example.test' })]) {
+    assert.ok(sheet.includes(brandMarkSvg()), 'the card header lost the brand mark');
+    assert.deepEqual(texts(sheet).slice(0, 2).map(text => text.body), ['How', 'Cooked']);
+  }
   for (const fact of ['>19<', '>STEPS<', '>4<', '>COMMITS<', '>3<', '>CHECKPOINTS<', '>96.1%<', '>NEXUS CACHE READS<', '>SHA-256 CHAIN · 19 LINKS<', '>b4033cd81a57a4fe<', 'rungist.example.test', `sha256:${selfBuild.rootHash}`]) assert.ok(svg.includes(fact), fact);
   assert.ok(renderTraceOgSvg(site2api).includes('>97.4%<'));
 });

@@ -9,7 +9,9 @@ export const SITE = {
 } as const;
 export const ISSUES_URL = `${SITE.repo}/issues`;
 export const installCommand = (origin: string): string => `curl -fsSL ${origin}/install.sh | sh`;
-export const publishCommand = (origin: string): string => `howicooked publish --endpoint ${origin}`;
+// WHY: the installer links the command into ~/.local/bin, which a shell that was open before the install does not have on PATH yet.
+export const INSTALLED_CLI = '"$HOME/.local/bin/howicooked"';
+export const publishCommand = (origin: string): string => `${INSTALLED_CLI} publish --endpoint ${origin}`;
 export const agentPrompt = (origin: string): string => `Read ${origin}/SKILL.md and publish my latest coding-agent session to HowICooked.`;
 
 export interface SitePage { title: string; lead: string; sections: { heading: string; body: string[] }[] }

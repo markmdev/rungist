@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { RefObject } from 'react';
 import { renderMarkdown, SITE_PAGES } from '@rungist/core';
 import { boardKeys, deleteTrace, loadMarkdown, manageTokens } from './lib/api.js';
 import type { Featured } from './lib/api.js';
@@ -26,16 +27,18 @@ import { SealButton, TopBar } from './components/TopBar.js';
 import { Fit } from './components/Fit.js';
 import { Check, Share } from './components/icons.js';
 
-interface Nav { onHome: () => void; onBoards: () => void; onImport: () => void; onInstall: () => void; onExamples: () => void }
-interface StudioProps extends Nav { trace: Trace; check: ProofCheck; featured: Featured[]; player: Player; home: boolean; placed?: (el: HTMLElement | null) => void; copy: (text: string, done: string) => void; notify: (text: string) => void; onOpen: (id: string) => void; onDeleted: () => void }
-function Studio({ trace, check, featured, player, home, placed, copy, notify, onOpen, onDeleted, ...nav }: StudioProps) {
-  const { onImport } = nav, section = useRef<HTMLElement>(null);
-  const hold = useCallback((el: HTMLElement | null) => { section.current = el; placed?.(el); }, [placed]);
+type Mode = 'timeline' | 'recipe' | 'gallery';
+interface Nav { onHome: () => void; onBoards: () => void; onImport: () => void; onInstall: () => void; onExamples?: () => void }
+interface Home { view: Mode; show: (next: Mode) => void; section: RefObject<HTMLElement | null> }
+interface StudioProps extends Nav { trace: Trace; check: ProofCheck; featured: Featured[]; player: Player; home?: Home; copy: (text: string, done: string) => void; notify: (text: string) => void; onOpen: (id: string) => void; onDeleted: () => void }
+function Studio({ trace, check, featured, player, home, copy, notify, onOpen, onDeleted, ...nav }: StudioProps) {
+  const { onImport } = nav;
   const state = useSyncExternalStore(check.subscribe, check.snapshot);
   const proof = useMemo<Proof>(() => ({ ...state, recompute: check.recompute, tamper: check.tamper, undo: check.undo, checkGithub: check.checkGithub }), [state, check]);
   const bundle = proof.bundle, local = trace.id === undefined;
   const now = useSyncExternalStore(player.subscribe, player.snapshot);
-  const [tab, setTab] = useState<Tab>(), [compare, setCompare] = useState(false), [card, setCard] = useState(false), [kit, setKit] = useState(false), [view, setView] = useState<'timeline' | 'recipe' | 'gallery'>('timeline');
+  const [tab, setTab] = useState<Tab>(), [compare, setCompare] = useState(false), [card, setCard] = useState(false), [kit, setKit] = useState(false), [own, setOwn] = useState<Mode>('timeline');
+  const view = home ? home.view : own;
   const [token] = useState(() => trace.id ? manageTokens.get(trace.id) : undefined), [shown, setShown] = useState(false), [deleting, setDeleting] = useState(false);
   const strip = useMemo(() => reel(bundle), [bundle]);
   const nexus = useMemo(() => {
@@ -48,7 +51,7 @@ function Studio({ trace, check, featured, player, home, placed, copy, notify, on
     // WHY: in the recipe, Space and the arrow keys belong to the page, so they scroll the story.
     if (view !== 'timeline' || (e.target instanceof Element && e.target.closest('input,textarea,select,[role=dialog],[role=slider].divider'))) return;
     // WHY: on the home page the keys drive the example only once it fills the screen; above it they scroll the page.
-    if (home && (section.current?.getBoundingClientRect().top ?? 0) > innerHeight / 3) return;
+    if (home && (home.section.current?.getBoundingClientRect().top ?? 0) > innerHeight / 3) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); player.pause(); player.nudge(e.key === 'ArrowRight' ? 1 : -1); }
     else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) { e.preventDefault(); player.toggle(); }
   }, [player, view, home]));
@@ -78,7 +81,7 @@ function Studio({ trace, check, featured, player, home, placed, copy, notify, on
     </div>
   ) : undefined;
   const github = proof.github && proof.github !== 'running' && proof.github.total > 0 ? { verified: proof.github.verified, total: proof.github.total } : undefined;
-  const show = (next: typeof view) => { setView(next); if (home) section.current?.scrollIntoView(); else window.scrollTo(0, 0); };
+  const show = (next: Mode) => { if (home) return home.show(next); setOwn(next); window.scrollTo(0, 0); };
   const timeline = (index: number) => { show('timeline'); player.pause(); player.goto(index); };
   const listed = !!trace.id && featured.length > 1 && featured.some(f => f.id === trace.id);
   const seal = () => { setTab('proof'); proof.recompute(); };
@@ -89,22 +92,19 @@ function Studio({ trace, check, featured, player, home, placed, copy, notify, on
       {listed && <button aria-pressed={view === 'gallery'} onClick={() => show('gallery')}>Gallery</button>}
     </div>
   );
-  const body = view === 'gallery' ? <Gallery featured={featured} current={trace.id} onOpen={id => { if (id === trace.id) show('timeline'); else onOpen(id); }} />
+  const body = view === 'gallery' ? <Gallery featured={featured} current={trace.id} footer={!home} onOpen={id => { if (id === trace.id) show('timeline'); else onOpen(id); }} />
     : view === 'recipe'
-    ? <RecipeView bundle={bundle} id={trace.id} onSelectStep={timeline} onOpenCompare={index => { timeline(index); setCompare(true); }} {...(trace.id ? { onOpenShare: () => setKit(true) } : {})} />
+    ? <RecipeView bundle={bundle} id={trace.id} footer={!home} onSelectStep={timeline} onOpenCompare={index => { timeline(index); setCompare(true); }} {...(trace.id ? { onOpenShare: () => setKit(true) } : {})} />
     : <Stage bundle={bundle} id={trace.id} calls={strip.calls} player={player} now={safe} compare={compare} onCompare={setCompare} nexus={nexus} onInspect={() => setTab('changed')} onTelemetry={() => setTab('telemetry')} />;
   return <>
-    {home ? (
-      <section className="demo" id="examples" ref={hold} aria-label="Live examples">
-        <Flagships featured={featured} current={trace.id!} onOpen={onOpen} onGallery={() => show('gallery')} />
-        <div className="runhead">
-          <h2 title={bundle.title}><Fit text={bundle.title} /></h2>
-          {views}
-          <div className="acts"><button className="btn sharebtn" aria-haspopup="dialog" onClick={() => setKit(true)}><Share /><span className="wide">Share</span></button><SealButton proof={proof} local={local} onSeal={seal} /></div>
-        </div>
-        {body}
-      </section>
-    ) : <>
+    {home ? <>
+      <div className="runhead">
+        <h2 title={bundle.title}><Fit text={bundle.title} /></h2>
+        {views}
+        <div className="acts"><button className="btn sharebtn" aria-label="Share" aria-haspopup="dialog" onClick={() => setKit(true)}><Share /><span className="wide">Share</span></button><SealButton proof={proof} local={local} onSeal={seal} /></div>
+      </div>
+      {body}
+    </> : <>
       <TopBar current={{ id: trace.id, title: bundle.title, local }} proof={proof} featured={featured} onOpen={onOpen} {...nav} onShare={() => setKit(true)} onSeal={seal} />
       {banner}
       {views}
@@ -131,26 +131,38 @@ export function App({ router }: { router: Router }) {
   const aim = useRef<'install' | 'examples' | undefined>(location.hash === '#examples' ? 'examples' : location.hash === '#install' ? 'install' : undefined);
   const install = useRef<HTMLDivElement>(null), examples = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null);
   // WHY: Install and Examples are places on the home page, so a request made from another page waits in aim until that place mounts.
-  const reach = useCallback((place: 'install' | 'examples') => {
-    const target = place === 'examples' ? examples.current : install.current;
-    aim.current = target ? undefined : place;
+  const reach = useCallback((place: 'install' | 'examples' | 'top') => {
+    const target = place === 'examples' ? examples.current : place === 'install' ? install.current : scroller.current;
+    aim.current = target || place === 'top' ? undefined : place;
     if (!target) return;
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-    if (place === 'examples') { target.scrollIntoView({ behavior }); return; }
-    scroller.current?.scrollTo({ top: 0, behavior }); window.scrollTo({ top: 0, behavior }); target.focus({ preventScroll: true });
+    if (place === 'examples') { target.scrollIntoView({ behavior }); target.focus({ preventScroll: true }); return; }
+    scroller.current?.scrollTo({ top: 0, behavior }); window.scrollTo({ top: 0, behavior });
+    if (place === 'install') target.focus({ preventScroll: true });
   }, []);
   const placed = useCallback((el: HTMLElement | null) => { examples.current = el; if (el && aim.current === 'examples') reach('examples'); }, [reach]);
   const mounted = useCallback((el: HTMLDivElement | null) => { install.current = el; if (el && aim.current === 'install') reach('install'); }, [reach]);
-  const example = view.kind === 'home' ? view.example : undefined;
-  const nav = { onHome: () => go('/'), onBoards: () => go('/boards'), onImport: openImport, onInstall: () => { go('/'); reach('install'); }, onExamples: () => { go('/'); reach('examples'); } };
+  const atHome = view.kind === 'home', example = atHome ? view.example : undefined, failed = atHome ? view.failed : undefined;
+  const [mode, setMode] = useState<{ view: Mode; key: number }>();
+  const shown = example && mode?.key === example.key ? mode.view : 'timeline', key = example?.key;
+  const home = useMemo<Home>(() => ({ view: shown, section: examples, show: next => { if (key !== undefined) setMode({ view: next, key }); examples.current?.scrollIntoView(); } }), [shown, key]);
+  const to = (place: 'install' | 'examples' | 'top') => () => { if (!atHome) go('/'); if (atHome || place !== 'top') reach(place); };
+  const nav = { onHome: to('top'), onBoards: () => go('/boards'), onImport: openImport, onInstall: to('install'), ...(featured.length ? { onExamples: to('examples') } : {}) };
   const bar = (crumbs: string[] = [], at?: 'home' | 'boards') => <TopBar crumbs={crumbs} {...(at ? { at } : {})} {...nav} />;
-  const studio = (opened: Opened, home: boolean) => <Studio key={opened.key} {...(home ? { placed } : {})} trace={opened.trace} check={opened.check} featured={featured} player={router.player} home={home} copy={copy} notify={notify} onOpen={id => home ? router.pick(id) : go(`/t/${id}`)} {...nav}
+  const studio = (opened: Opened, embedded: boolean) => <Studio key={opened.key} {...(embedded ? { home } : {})} trace={opened.trace} check={opened.check} featured={featured} player={router.player} copy={copy} notify={notify} onOpen={id => embedded ? router.pick(id) : go(`/t/${id}`)} {...nav}
     onDeleted={() => { notify('Trace deleted. The link no longer works.'); void router.home(); }} />;
+  const lost = failed && (featured.find(run => run.id === failed)?.title ?? 'That build');
 
   return <>
     <Ambient />
     {view.kind === 'trace' && studio(view, false)}
-    {view.kind === 'home' && <>{bar([], 'home')}<Landing featured={featured} install={mounted} scroller={scroller} onImport={openImport} onExamples={nav.onExamples}>{example && studio(example, true)}</Landing></>}
+    {atHome && <>{bar([], 'home')}<Landing featured={featured} install={mounted} scroller={scroller} onImport={openImport} {...(nav.onExamples ? { onExamples: nav.onExamples } : {})}>
+      {(example || failed) && <section className={example ? 'demo' : 'demo bare'} id="examples" ref={placed} tabIndex={-1} aria-label="Live examples">
+        {featured.length > 0 && <Flagships featured={featured} current={example?.trace.id} onOpen={id => router.pick(id)} onGallery={() => home.show('gallery')} />}
+        {failed && <p className="alert demo-alert" role="alert"><span><b>{lost}</b> could not be loaded.{example ? ' The build you had open is still here.' : ''}</span><button className="btn sm" onClick={() => router.pick(failed)}>Try again</button></p>}
+        {example && studio(example, true)}
+      </section>}
+    </Landing></>}
     {view.kind === 'boards' && <>{bar(['Boards'], 'boards')}<BoardsPage boards={view.boards} onOpen={slug => go(`/b/${slug}`)} onNew={() => setCreating(true)} /></>}
     {view.kind === 'board' && <>{bar(['Boards', view.detail.board.name], 'boards')}<BoardPage key={view.detail.board.slug} detail={view.detail} check={view.check} notify={notify} onCopy={copy} onOpen={id => go(`/t/${id}`)}
       onPublish={() => setImporting({ open: true, board: view.detail.board.slug })} onChanged={() => void router.refresh()} onDeleted={() => { notify('Board deleted. Its runs keep their own links.'); go('/boards'); }} /></>}

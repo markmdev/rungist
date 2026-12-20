@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { canonicalJson, makeTraceId, renderMarkdown, sha256 } from '@rungist/core';
+import { canonicalJson, installCommand, makeTraceId, publishCommand, renderMarkdown, sha256 } from '@rungist/core';
 import { listen, memory } from '../../worker/dist/tests/harness.js';
 
 const run = promisify(execFile);
@@ -459,4 +459,36 @@ await test('the package installs the same command as howicooked and rungist, and
   }
   assert.equal(bundles[0], bundles[1]);
   assert.match((await run(process.execPath, [join(repo, '..', 'howicooked'), '--help'])).stdout, /^Usage: howicooked </);
+});
+
+await test('the two first-run lines the site prints install and publish in a shell that has never had ~/.local/bin on PATH', async t => {
+  const { repo, code } = await setup(t), { origin } = await worker(t);
+  const home = join(repo, '..', 'home'), tools = join(repo, '..', 'tools'), sessions = join(home, '.codex', 'sessions', '2025', '12', '01');
+  await mkdir(sessions, { recursive: true }); await mkdir(tools);
+  await copyFile(code, join(sessions, 'rollout-first-run.jsonl'));
+  const realGit = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  // WHY: the installer clones and builds from GitHub; here clone lays down this build so the test needs no network.
+  await writeFile(join(tools, 'git'), `#!/bin/sh
+if [ "$1" != clone ]; then exec "${realGit}" "$@"; fi
+for dest; do :; done
+mkdir -p "$dest/packages/cli/dist"
+printf '%s\n' '#!/usr/bin/env node' 'import ${JSON.stringify(new URL('../dist/bin.js', import.meta.url).href)};' > "$dest/packages/cli/dist/bin.js"
+`);
+  await writeFile(join(tools, 'npm'), '#!/bin/sh\nexit 0\n');
+  await chmod(join(tools, 'git'), 0o755); await chmod(join(tools, 'npm'), 0o755);
+  await symlink(process.execPath, join(tools, 'node'));
+  const fresh = { cwd: repo, env: { HOME: home, PATH: `${tools}:/usr/bin:/bin` } };
+  assert.ok(!fresh.env.PATH.includes('.local/bin'));
+  const lines = [installCommand(origin), publishCommand(origin)];
+  assert.equal(lines[1], `"$HOME/.local/bin/howicooked" publish --endpoint ${origin}`);
+
+  const pasted = await run('/bin/sh', ['-c', lines.join('\n')], fresh);
+  assert.match(pasted.stdout, new RegExp(`Installed github:markmdev/rungist as ${home}/\\.local/bin/howicooked`));
+  const url = pasted.stdout.match(new RegExp(`^${origin}/t/[a-z0-9-]+$`, 'm'))?.[0];
+  assert.ok(url, pasted.stdout);
+  const published = await fetch(`${url}.json`);
+  assert.equal(published.status, 200);
+  assert.equal((await published.json()).steps.length > 0, true);
+  assert.match((await run('/bin/sh', ['-c', '"$HOME/.local/bin/howicooked" --help'], fresh)).stdout, /^Usage: howicooked </);
+  await assert.rejects(run('/bin/sh', ['-c', `howicooked publish --endpoint ${origin}`], fresh), { code: 127 });
 });
