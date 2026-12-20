@@ -50,6 +50,28 @@ await test('a value added under Also remove is gone from what Publish sends, how
   const { page, problems, requested } = await open(t, '/');
   await importSample(page);
   await page.locator('textarea[placeholder="acme-internal"]').fill(SECRET);
+  const markdown = await publishAndCheckRedaction(page, requested);
+  assert.ok(markdown.includes('Prompt: \\[REDACTED\\] Add a pricing page'));
+  assert.deepEqual(problems, []);
+});
+
+await test('Back to publish keeps the previewed redaction and prompt in the POST, JSON and Markdown', async t => {
+  const { page, problems, requested } = await open(t, '/');
+  await importSample(page);
+  await page.getByLabel('Also remove', { exact: false }).fill(SECRET);
+  await page.getByLabel('Prompt preview', { exact: false }).fill(SECRET + ' Show the annual plan');
+  await page.getByRole('button', { name: 'Preview in viewer' }).click();
+  await page.getByRole('button', { name: 'Read Recipe' }).click();
+  await page.getByText('[REDACTED] Show the annual plan', { exact: true }).first().waitFor();
+  assert.ok(!(await page.locator('main').innerText()).includes(SECRET));
+  assert.equal(requested.some(request => request.method() === 'POST'), false);
+  await page.getByRole('button', { name: 'Back to publish' }).click();
+  const markdown = await publishAndCheckRedaction(page, requested);
+  assert.ok(markdown.includes('Prompt \\[Edited by publisher\\]: \\[REDACTED\\] Show the annual plan'));
+  assert.deepEqual(problems, []);
+});
+
+async function publishAndCheckRedaction(page, requested) {
   await page.getByRole('button', { name: 'Publish unlisted link' }).click();
   await page.waitForURL(/\/t\/[a-z0-9-]+$/);
   const id = new URL(page.url()).pathname.slice(3), posts = requested.filter(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/traces').map(request => request.postData());
@@ -58,9 +80,8 @@ await test('a value added under Also remove is gone from what Publish sends, how
   assert.equal(json, posts[0]);
   for (const [name, text] of [['the POST body', posts[0]], ['the public JSON', json], ['the public Markdown', markdown]]) assert.equal(text.split(SECRET).length - 1, 0, `${name} still holds the value the publisher removed`);
   assert.ok(JSON.parse(json).redaction.replaced.some(row => row.rule === 'literal'));
-  assert.ok(markdown.includes('Prompt: \\[REDACTED\\] Add a pricing page'));
-  assert.deepEqual(problems, []);
-});
+  return markdown;
+}
 
 await test('Preview and Publish switch off on the keystroke and come back only for a draft of the current text', async t => {
   const { page, problems } = await open(t, '/');

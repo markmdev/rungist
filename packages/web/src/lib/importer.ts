@@ -112,7 +112,7 @@ export class Drafting {
   private state: DraftState;
   private listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
-  constructor(private local: LocalSession) {
+  constructor(readonly local: LocalSession) {
     this.state = { title: defaultTitle(local), summary: local.summary ?? '', literals: '', prompt: undefined, basePrompt: undefined, result: undefined, revision: 1, drafted: 0 };
     void this.run();
   }

@@ -6,7 +6,7 @@ import { attachTrace, BOARD_KEY, boardKeys, boardSlug, publishErrors, publishTra
 import type { BoardTarget, Published } from '../lib/api.js';
 import { num, plural } from '../lib/format.js';
 import { Drafting, publishable, readSession, scrubPreview } from '../lib/importer.js';
-import type { LocalSession, ScrubSide } from '../lib/importer.js';
+import type { ScrubSide } from '../lib/importer.js';
 import { agentName } from '../lib/model.js';
 import { SAMPLE_SUMMARY, sampleClaude, sampleCodex } from '../lib/samples.js';
 import { useDocumentEvent } from '../shared-hooks/useDocumentEvent.js';
@@ -22,12 +22,12 @@ const parseErrors: Record<string, string> = {
   UNSCRUBBED_CONTENT: 'Something private-looking survived scrubbing, so this run cannot be published yet. Add the value under “Also remove” below.',
 };
 
-export function Drop({ onSession }: { onSession: (local: LocalSession) => void }) {
+export function Drop({ onSession }: { onSession: (session: Drafting) => void }) {
   const [over, setOver] = useState(false), [error, setError] = useState<React.ReactNode>(), [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const load = async (name: string, bytes: Uint8Array, summary?: string, modifiedAt?: number) => {
     setBusy(true); setError(undefined);
-    try { onSession({ ...await readSession(name, bytes, modifiedAt), ...(summary ? { summary } : {}) }); }
+    try { onSession(new Drafting({ ...await readSession(name, bytes, modifiedAt), ...(summary ? { summary } : {}) })); }
     catch (cause) { if (!(cause instanceof Error)) throw cause; setError(<>That file is not a session this build can read ({cause.message}).</>); }
     finally { setBusy(false); }
   };
@@ -56,10 +56,10 @@ export function Drop({ onSession }: { onSession: (local: LocalSession) => void }
 
 const Side = ({ side, kind }: { side: ScrubSide; kind: 'del' | 'ins' }) => <span>{side.head}{kind === 'del' ? <del>{side.cut}</del> : <ins>{side.cut}</ins>}{side.tail}</span>;
 const OTHER = '\u0000other';
-interface ReviewProps { local: LocalSession; board: string | undefined; onReset: () => void; onPreview: (bundle: RunGistBundle) => void; onPublished: (trace: Published) => void }
-function Review({ local, board, onReset, onPreview, onPublished }: ReviewProps) {
-  const [drafting] = useState(() => new Drafting(local)), [held] = useState(() => boardKeys.list());
-  const state = useSyncExternalStore(drafting.subscribe, drafting.snapshot), { title, summary, literals, prompt, basePrompt, result } = state;
+interface ReviewProps { session: Drafting; board?: string; onReset: () => void; onPreview: (bundle: RunGistBundle) => void; onPublished: (trace: Published) => void }
+function Review({ session: drafting, board, onReset, onPreview, onPublished }: ReviewProps) {
+  const { local } = drafting, [held] = useState(() => boardKeys.list());
+  const state = useSyncExternalStore(drafting.subscribe, drafting.snapshot, drafting.snapshot), { title, summary, literals, prompt, basePrompt, result } = state;
   const [sending, setSending] = useState(false), [failure, setFailure] = useState<string>();
   const [target, setTarget] = useState(() => !board ? '' : held.some(b => b.slug === board) ? board : OTHER), [slug, setSlug] = useState(board ?? ''), [key, setKey] = useState('');
   const shown = result?.ok ? result.bundle : undefined, bundle = publishable(state), session = local.parsed.session;
@@ -124,7 +124,7 @@ function Review({ local, board, onReset, onPreview, onPublished }: ReviewProps) 
   </>;
 }
 
-interface Props { session: LocalSession | undefined; board?: string; onSession: (local: LocalSession | undefined) => void; onClose: () => void; onPreview: (bundle: RunGistBundle) => void; onPublished: (trace: Published) => void; onCopy: (text: string, done: string) => void }
+interface Props extends Omit<ReviewProps, 'session' | 'onReset'> { session: Drafting | undefined; onSession: (session: Drafting | undefined) => void; onClose: () => void; onCopy: (text: string, done: string) => void }
 export function ImportModal({ session, board, onSession, onClose, onPreview, onPublished, onCopy }: Props) {
   useDocumentEvent('keydown', e => { if (e.key === 'Escape') onClose(); });
   return (
@@ -132,7 +132,7 @@ export function ImportModal({ session, board, onSession, onClose, onPreview, onP
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="import-title">
         <div className="modal-h"><h3 id="import-title">{session ? 'Review before publishing' : 'Import a session'}</h3><button className="x" aria-label="Close" onClick={onClose}><Cross /></button></div>
         <div className="modal-b">
-          {session ? <Review key={session.name + session.parsed.session.rawSha256} local={session} board={board} onReset={() => onSession(undefined)} onPreview={onPreview} onPublished={onPublished} />
+          {session ? <Review session={session} {...(board ? { board } : {})} onReset={() => onSession(undefined)} onPreview={onPreview} onPublished={onPublished} />
             : <><p>Drop a Codex <span className="mono">rollout-*.jsonl</span>, a Claude Code or Gemini CLI session, an Aider <span className="mono">.md</span> history or an OpenAI-style <span className="mono">.jsonl</span> log. You see exactly what would be published before anything leaves this tab.</p><Drop onSession={onSession} /><AgentCard startOpen={false} onCopy={onCopy} /></>}
         </div>
       </div>
