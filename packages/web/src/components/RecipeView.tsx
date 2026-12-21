@@ -10,15 +10,33 @@ import { CopyButton } from './CopyButton.js';
 import { Clip } from './Clip.js';
 import { SiteFooter } from './DocPage.js';
 import { Split } from './icons.js';
-import { AgentTurn, HumanGap, HumanTurn, Leds, agentBadge, promptLabel } from './Turn.js';
+import { AgentTurn, HumanGap, HumanTurn, Leds, NOTHING_RECORDED, agentBadge, promptLabel } from './Turn.js';
 
 const capturedBy = { agent: 'captured by the agent', 'rungist-checkpoint': 'captured with rungist checkpoint', backfill: 'rendered later from the commit' } as const;
 
+type Shot = Chapter['checkpoints'][number];
+function ShotFigure({ bundle, id, shot, onSelectStep, onOpenCompare }: { bundle: RunGistBundle; id: string | undefined; shot: Shot; onSelectStep: (step: number) => void; onOpenCompare: (step: number) => void }) {
+  const asset = bundle.assets.find(a => a.sha256 === shot.asset), video = bundle.steps[shot.step].checkpoint?.video;
+  const clip = video ? bundle.assets.find(a => a.sha256 === video) : undefined, later = shot.capturedBy === 'backfill';
+  return (
+    <figure className="rcp-shot">
+      {clip && id
+        ? <div className="rcp-frame rcp-clip" style={{ '--ar': clip.width / clip.height }}><Clip src={clipUrl(id, clip.sha256)} poster={assetUrl(shot.asset)} label={shot.caption ?? `The cut at ${sLabel(shot.step)}`} durationMs={clip.durationMs} /></div>
+        : <button type="button" className="rcp-frame" onClick={() => onSelectStep(shot.step)} aria-label={`Open ${sLabel(shot.step)} in the timeline`}>
+          <img src={assetUrl(shot.asset)} alt={shot.caption ?? `The product at ${sLabel(shot.step)}`} loading="lazy" decoding="async" {...(asset ? { width: asset.width, height: asset.height } : {})} />
+        </button>}
+      <figcaption>
+        <span>{clip ? `The cut at ${sLabel(shot.step)}, ${later ? 'encoded later from the commit' : capturedBy[shot.capturedBy]}.` : `The product at ${sLabel(shot.step)}, ${capturedBy[shot.capturedBy]}.`}</span>
+        {clip && <button type="button" className="btn sm" onClick={() => onSelectStep(shot.step)}>Open in timeline</button>}
+        {shot.before >= 0 && <button type="button" className="btn sm" onClick={() => onOpenCompare(shot.step)}><Split />Compare before / after</button>}
+      </figcaption>
+    </figure>
+  );
+}
+
 interface ChapterProps { bundle: RunGistBundle; id: string | undefined; chapter: Chapter; label: string; promptOnly: boolean; onSelectStep: (step: number) => void; onOpenCompare: (step: number) => void }
 function ChapterCard({ bundle, id: traceId, chapter, label, promptOnly, onSelectStep, onOpenCompare }: ChapterProps) {
-  const { prompt, checkpoint, commit } = chapter, at = when(chapter.startedAt), id = `rcp-${chapter.number}`;
-  const asset = checkpoint && bundle.assets.find(a => a.sha256 === checkpoint.asset), video = checkpoint && bundle.steps[checkpoint.step].checkpoint?.video;
-  const clip = video ? bundle.assets.find(a => a.sha256 === video) : undefined, later = checkpoint?.capturedBy === 'backfill';
+  const { prompt, commit } = chapter, at = when(chapter.startedAt), id = `rcp-${chapter.number}`, jump = commit?.step ?? chapter.steps.at(-1)!;
   const work = useMemo(() => compaction(chapter.steps.map(i => bundle.steps[i]), !bundle.sessions[chapter.session]?.timeSource), [bundle, chapter]);
   return (
     <article className="rcp-ch" aria-labelledby={`${id}-when`}>
@@ -26,27 +44,14 @@ function ChapterCard({ bundle, id: traceId, chapter, label, promptOnly, onSelect
       {prompt
         ? <HumanTurn label={label} text={prompt.text} edited={prompt.edited} max={520} lines={12}><CopyButton text={prompt.text} label="Copy prompt" done="Prompt copied" className="btn sm" /></HumanTurn>
         : chapter.promptState === 'unpublished' ? <HumanGap note={unpublishedPromptNote(chapter.newSession, true)} /> : null}
-      {promptOnly ? work.lead && (
-        <p className="rcp-then"><Leds /><span>Agent</span><button type="button" onClick={() => onSelectStep(commit?.step ?? chapter.steps.at(-1)!)} title="Open this step in the timeline"><Inline text={work.lead} /></button></p>
+      {promptOnly ? (
+        <p className="rcp-then"><Leds /><span>Agent</span><i>{work.lead ? <Inline text={work.lead} /> : work.empty ? NOTHING_RECORDED : work.parts.join(' · ')}</i><button type="button" onClick={() => onSelectStep(jump)}>Open {sLabel(jump)} in the timeline</button></p>
       ) : (
         <AgentTurn badge={agentBadge(bundle, chapter.session)} work={work} variant="recipe" details={
           <div className="rcp-calls">
             {chapter.steps.map(index => <button type="button" key={index} onClick={() => onSelectStep(index)} title={`Open ${sLabel(index)} in the timeline`}><em>{sLabel(index)}</em><span>{bundle.steps[index].title}</span><i>Open in timeline</i></button>)}
           </div>}>
-          {checkpoint && (
-            <figure className="rcp-shot">
-              {clip && traceId
-                ? <div className="rcp-frame rcp-clip" style={{ '--ar': clip.width / clip.height }}><Clip src={clipUrl(traceId, clip.sha256)} poster={assetUrl(checkpoint.asset)} label={checkpoint.caption ?? `The cut at ${sLabel(checkpoint.step)}`} durationMs={clip.durationMs} /></div>
-                : <button type="button" className="rcp-frame" onClick={() => onSelectStep(checkpoint.step)} aria-label={`Open ${sLabel(checkpoint.step)} in the timeline`}>
-                  <img src={assetUrl(checkpoint.asset)} alt={checkpoint.caption ?? `The product at ${sLabel(checkpoint.step)}`} loading="lazy" decoding="async" {...(asset ? { width: asset.width, height: asset.height } : {})} />
-                </button>}
-              <figcaption>
-                <span>{clip ? `The cut at ${sLabel(checkpoint.step)}, ${later ? 'encoded later from the commit' : capturedBy[checkpoint.capturedBy]}.` : `The product at ${sLabel(checkpoint.step)}, ${capturedBy[checkpoint.capturedBy]}.`}</span>
-                {clip && <button type="button" className="btn sm" onClick={() => onSelectStep(checkpoint.step)}>Open in timeline</button>}
-                {checkpoint.before >= 0 && <button type="button" className="btn sm" onClick={() => onOpenCompare(checkpoint.step)}><Split />Compare before / after</button>}
-              </figcaption>
-            </figure>
-          )}
+          {chapter.checkpoints.map(shot => <ShotFigure key={shot.step} bundle={bundle} id={traceId} shot={shot} onSelectStep={onSelectStep} onOpenCompare={onOpenCompare} />)}
           {commit?.url && <p className="agent-notes"><span><a href={commit.url} target="_blank" rel="noopener noreferrer" title={commit.subject}>Open commit {commit.sha.slice(0, 7)}</a></span></p>}
         </AgentTurn>
       )}

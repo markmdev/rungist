@@ -1,5 +1,5 @@
 import type { RunStep } from '@rungist/core';
-import { dur, num, plural } from './format.js';
+import { clipWords, dur, num, plural } from './format.js';
 import { callRows, leadOf } from './recipe.js';
 import type { CallRow } from './recipe.js';
 
@@ -9,10 +9,13 @@ export interface Compaction {
   took: number | undefined; messages: string[]; lead: string | undefined; empty: boolean;
 }
 
+// WHY: only a bare all-passing count is restated; any other summary is quoted as recorded, so a failing run can never read as its own pass count.
 function testsOf(steps: readonly RunStep[]): string | undefined {
-  const tests = steps.findLast(s => s.checkpoint?.tests)?.checkpoint?.tests, count = tests?.summary.match(/^\s*(\d+)\s*\/\s*(\d+)\b/);
+  const tests = steps.findLast(s => s.checkpoint?.tests)?.checkpoint?.tests, summary = tests?.summary.trim() ?? '';
   if (!tests) return undefined;
-  return count ? `${count[1]}/${count[2]} tests ${tests.status === 'pass' ? 'passed' : 'failed'}` : `tests ${tests.status}`;
+  const [, passed, total] = summary.match(/^(\d+)\s*\/\s*(\d+)(?![\d/])/) ?? [];
+  if (tests.status === 'pass' && passed !== undefined && passed === total && !/fail|error|skip/i.test(summary)) return `${passed}/${total} tests passed`;
+  return summary ? `tests ${tests.status}: ${clipWords(summary, 64)}` : `tests ${tests.status}`;
 }
 
 export function compaction(steps: readonly RunStep[], timed = true): Compaction {

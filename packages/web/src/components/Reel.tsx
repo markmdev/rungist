@@ -55,7 +55,7 @@ export function Transport({ bundle, calls, player, now }: Props) {
         <div className={`bars lit ${dense ? 'dense' : ''}`} ref={lit}>{bars}</div>
         <div className="flags">{slots.map((c, i) => c?.flag ? <i key={i} className={c.flag === 'commit' ? 'c' : ''} title={c.flag === 'commit' ? 'Commit' : 'Test run'} style={{ left: `${(i + .5) / total * 100}%` }} /> : null)}{starts.map((x, i) => bundle.steps[i].checkpoint?.asset ? <i key={`k${i}`} className={bundle.steps[i].checkpoint?.video ? 'k clip' : 'k'} title={bundle.steps[i].checkpoint?.video ? 'Video checkpoint' : 'Checkpoint'} style={{ left: `${x * 100}%` }} /> : null)}</div>
         <div className="head" ref={head} />
-        {tip && <div className="tip" style={{ left: `${tip.x}%` }}>{tip.text}</div>}
+        {tip && <div className="tip" style={{ left: `${tip.x}%`, transform: `translateX(-${tip.x}%)` }}>{tip.text}</div>}
       </div>
       <div className="ctl">
         <span className="pos">Step {now.step + 1} of {bundle.steps.length}</span>

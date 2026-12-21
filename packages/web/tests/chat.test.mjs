@@ -40,7 +40,7 @@ await test('a checkpoint taken after a commit joins that commit’s turn, so one
   const told = chapters(kiln());
   assert.deepEqual(told.map(c => c.steps), [[0, 1, 2], [3, 4, 5]]);
   assert.deepEqual(told.map(c => c.promptState), ['own', 'own']);
-  assert.deepEqual([told[0].commit.sha, told[0].checkpoint.step, told[1].checkpoint.before], ['1111111aaaaaaa', 2, 2]);
+  assert.deepEqual([told[0].commit.sha, told[0].checkpoints.map(c => c.step), told[1].checkpoints.map(c => c.before)], ['1111111aaaaaaa', [2], [2]]);
   const later = kiln();
   later.steps[2].commit = { sha: '2222222bbbbbbb', message: 'fix: clamp the sliders', committedAt: at(5) };
   assert.deepEqual(chapters(later).map(c => c.steps), [[0, 1], [2], [3, 4, 5]]);
@@ -108,6 +108,45 @@ await test('the recipe reads as one transcript: every prompt bubble is followed 
   const silent = stage(quiet, 0);
   assert.match(plain(silent), /No reply or tool calls recorded in this turn/);
   assert.doesNotMatch(silent, /Inspect Diff|class="shot"/);
+});
+
+await test('every prompt bubble says when the publisher edited it: the current one, earlier ones and the one still lit', () => {
+  const edited = () => { const bundle = kiln(); bundle.steps[0].promptEdited = true; return bundle; };
+  const marked = html => [...html.matchAll(/<span class="who"><b>Human<\/b><span>([^<]+)<\/span>(<em>edited by the publisher<\/em>)?<\/span>/g)].map(m => [m[1], !!m[2]]);
+  assert.deepEqual(marked(stage(edited(), 2)), [['Prompt 1 of 2', true]]);
+  assert.deepEqual(marked(stage(edited(), 4)), [['Prompt 1 of 2', true], ['Prompt 2 of 2', false]]);
+  assert.deepEqual(marked(recipe(edited())), [['Prompt 1 of 2', true], ['Prompt 2 of 2', false]]);
+  const running = edited();
+  running.steps[1].commit = undefined; running.steps[2].commit = { sha: '2222222bbbbbbb', message: 'fix: clamp the sliders', committedAt: at(5) };
+  running.steps.splice(3, 0, step(6, { tools: [call('npm run build')], commit: { sha: '3333333ccccccc', message: 'chore: build', committedAt: at(7) } }));
+  running.steps.forEach((s, index) => { s.index = index; });
+  const lit = stage(running, 3);
+  assert.deepEqual(turns(lit), ['turn-you live', 'turn-agent past', 'turn-agent']);
+  assert.deepEqual(marked(lit), [['Prompt 1 of 2', true]]);
+  assert.deepEqual(marked(stage(kiln(), 4)), [['Prompt 1 of 2', false], ['Prompt 2 of 2', false]]);
+});
+
+await test('two checkpoints taken at one commit both stay in the turn, each with its own picture and caption', () => {
+  const bundle = kiln();
+  bundle.steps.splice(3, 0, step(6, { kind: 'checkpoint', startedAt: at(6), endedAt: at(6), commit: bundle.steps[2].commit, checkpoint: { asset: SHOT_2, caption: 'v1 on a phone', capturedBy: 'rungist-checkpoint' } }));
+  bundle.steps.forEach((s, index) => { s.index = index; });
+  bundle.steps.at(-1).checkpoint.asset = SHOT;
+  const told = chapters(bundle);
+  assert.deepEqual(told.map(c => c.steps), [[0, 1, 2, 3], [4, 5, 6]]);
+  assert.deepEqual(told[0].checkpoints.map(c => [c.step, c.asset, c.caption, c.before]), [[2, SHOT, 'v1: three sliders', -1], [3, SHOT_2, 'v1 on a phone', 2]]);
+  const card = recipe(bundle).match(/<section class="agent-card ".*?<\/section>/s)[0];
+  assert.equal(count(card, '<figure class="rcp-shot">'), 2);
+  assert.ok(card.indexOf(`src="/a/${SHOT}" alt="v1: three sliders"`) > 0 && card.indexOf(`src="/a/${SHOT}" alt="v1: three sliders"`) < card.indexOf(`src="/a/${SHOT_2}" alt="v1 on a phone"`));
+  assert.match(plain(card), /The product at Step 3, captured with rungist checkpoint\..*The product at Step 4, captured with rungist checkpoint\. Compare before \/ after/);
+});
+
+await test('a failing test run is quoted as recorded in both views, never restated as a count of failures', () => {
+  const bundle = kiln();
+  bundle.steps[2].checkpoint.tests = { status: 'fail', summary: '36/38 passed, 2 failed' };
+  for (const html of [stage(bundle, 2), recipe(bundle)]) {
+    assert.match(plain(html), /tests fail: 36\/38 passed, 2 failed/);
+    assert.doesNotMatch(plain(html), /36\/38 tests failed|tests passed/);
+  }
 });
 
 await test('a long prompt opens as a short bubble with Show full prompt, and a short one has no toggle', () => {

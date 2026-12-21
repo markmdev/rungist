@@ -11,7 +11,7 @@ export interface Chapter {
   commit: { step: number; sha: string; subject: string; url: string | undefined } | undefined;
   files: number; additions: number; deletions: number; tools: number; failed: number;
   tests: Checkpoint['tests'];
-  checkpoint: { step: number; asset: string; caption: string | undefined; capturedBy: Checkpoint['capturedBy']; before: number } | undefined;
+  checkpoints: { step: number; asset: string; caption: string | undefined; capturedBy: Checkpoint['capturedBy']; before: number }[];
 }
 
 const firstLine = (text: string): string => text.split('\n').find(line => line.trim())?.trim() ?? '';
@@ -50,14 +50,13 @@ export function chapters(bundle: RunGistBundle): Chapter[] {
   }
   return merged.map((group, n) => {
     const mine = group.steps.map(i => steps[i]), first = mine[0], final = mine.at(-1)!;
-    const committed = mine.findLast(s => s.commit), shot = mine.findLast(s => s.checkpoint?.asset);
+    const committed = mine.findLast(s => s.commit);
     const repo = safeRepoUrl(bundle.sessions[first.session]?.repo?.url)?.replace(/\.git$/, '').replace(/\/$/, '');
     const paths = new Set<string>();
     let additions = 0, deletions = 0;
     for (const step of mine) for (const file of step.changes?.files ?? []) { paths.add(file.path); additions += file.additions; deletions += file.deletions; }
     const own = group.opens && first.prompt?.trim() ? { step: first.index, text: first.prompt.trim(), edited: first.promptEdited === true } : undefined;
     const missing = group.opens && !own ? promptForStep(steps, first.index) : undefined;
-    const caption = shot?.checkpoint?.caption?.trim() || undefined;
     return {
       number: n + 1, steps: group.steps, session: first.session, startedAt: first.startedAt, endedAt: final.endedAt,
       prompt: own, promptState: own ? 'own' : !missing ? 'continues' : missing.kind === 'unpublished' ? 'unpublished' : 'none', newSession: !!missing && missing.kind !== 'own' && missing.newSession,
@@ -65,7 +64,7 @@ export function chapters(bundle: RunGistBundle): Chapter[] {
       files: paths.size, additions, deletions, tools: mine.reduce((sum, s) => sum + s.tools.length, 0),
       failed: mine.reduce((sum, s) => sum + s.tools.filter(t => t.exitCode !== undefined && t.exitCode !== 0).length, 0),
       tests: mine.findLast(s => s.checkpoint?.tests)?.checkpoint?.tests,
-      checkpoint: shot?.checkpoint?.asset ? { step: shot.index, asset: shot.checkpoint.asset, caption, capturedBy: shot.checkpoint.capturedBy, before: priorShot(steps, shot.index) } : undefined,
+      checkpoints: mine.flatMap(s => s.checkpoint?.asset ? [{ step: s.index, asset: s.checkpoint.asset, caption: s.checkpoint.caption?.trim() || undefined, capturedBy: s.checkpoint.capturedBy, before: priorShot(steps, s.index) }] : []),
     };
   });
 }

@@ -20,7 +20,7 @@ export function promptPreview(text: string, max: number, lines: number): string 
 }
 export const promptLabel = (nth: number, total: number): string => total > 1 ? `Prompt ${nth} of ${total}` : 'Prompt';
 
-const Who = ({ label, edited = false }: { label: string; edited?: boolean }) => <p className="who"><b>Human</b><span>{label}</span>{edited && <em>edited by the publisher</em>}</p>;
+export const Who = ({ label, edited = false }: { label: string; edited?: boolean }) => <span className="who"><b>Human</b><span>{label}</span>{edited && <em>edited by the publisher</em>}</span>;
 
 interface HumanProps { label: string; text: string; edited?: boolean; max: number; lines: number; children?: ReactNode }
 export function HumanTurn({ label, text, edited = false, max, lines, children }: HumanProps) {

@@ -605,6 +605,8 @@ await test('short desktop windows keep a visible checkpoint frame and unknown pa
   await home.page.waitForFunction(() => Math.abs(document.querySelector('#examples').getBoundingClientRect().top - document.querySelector('.bar').getBoundingClientRect().bottom) < 2);
   const shown = await home.page.locator('.shot .frame').boundingBox();
   assert.ok(shown && shown.width >= 200 && shown.height >= 120 && shown.y >= 60 && shown.y + shown.height <= 650, `expected the example's frame on screen at 1280x650, got ${JSON.stringify(shown)}`);
+  const deck = await home.page.locator('main.stage .transport').boundingBox(), hops = await home.page.locator('main.stage .hops button').evaluateAll(buttons => buttons.map(b => Math.round(b.getBoundingClientRect().bottom)));
+  assert.ok(deck.y + deck.height <= 650 && hops.length === 2 && hops.every(bottom => bottom <= 650), `the example's timeline ends at y=${deck.y + deck.height} and its step buttons at ${hops} in a 650 px window`);
   assert.deepEqual(home.problems, []);
   const { page, problems } = await open(t, `/t/${filmId}`, { viewport: { width: 1280, height: 650 } });
   await page.locator('.shot .frame').waitFor();
@@ -670,7 +672,7 @@ await test('a run with no pictures fills the Time Machine with its conversation,
   bundle.assets = [];
   for (const step of bundle.steps) delete step.checkpoint;
   bundle.provenance.stepHashes = await computeStepHashes(bundle.steps);
-  const published = await fetch(server.origin + '/api/traces', { method: 'POST', body: canonicalJson(bundle) });
+  const published = await fetch(server.origin + '/api/traces', { method: 'POST', headers: { 'CF-Connecting-IP': '192.0.2.71' }, body: canonicalJson(bundle) });
   assert.equal(published.status, 201);
   const { id } = await published.json(), last = bundle.steps.length;
   for (const palette of ['sky', 'cream']) for (const device of [DESKTOP, PHONE]) {
@@ -686,6 +688,96 @@ await test('a run with no pictures fills the Time Machine with its conversation,
     assert.ok(at.youRight <= 1 && at.youLeft >= 20 && at.agentLeft <= 1 && at.promptFirst && at.overflow === 0, JSON.stringify(at));
     const low = (await contrast(page, ['.thread-in > .turn-you .bubble-text', '.thread-in > .turn-you .who', '.thread-in > .turn-agent .who', '.thread-in > .turn-agent .cx-parts', '.thread-in > .turn-agent .agent-lead', '.earlier .bubble-text', '.earlier .cx-parts'])).filter(([, ratio]) => ratio < 4.5);
     assert.deepEqual(low, [], `${palette} palette`);
+    assert.deepEqual(problems, []);
+  }
+});
+
+await test('Prompts only keeps a jump to the timeline on every prompt, whether or not the agent left a reply', async t => {
+  const bundle = structuredClone(film);
+  bundle.title = 'A build with two bare prompts';
+  const bare = at => ({ ...structuredClone(bundle.steps[0]), prompt: `Bare prompt ${at}.`, title: 'User prompt', messages: [], tools: [] });
+  bundle.steps.splice(2, 0, bare('one'));
+  bundle.steps.push(bare('two'));
+  bundle.steps.forEach((step, index) => { step.index = index; });
+  bundle.provenance.stepHashes = await computeStepHashes(bundle.steps);
+  const published = await fetch(server.origin + '/api/traces', { method: 'POST', headers: { 'CF-Connecting-IP': '192.0.2.72' }, body: canonicalJson(bundle) });
+  assert.equal(published.status, 201, await published.clone().text());
+  const { id } = await published.json(), prompts = bundle.steps.filter(step => step.prompt?.trim()).length;
+  const { page, problems } = await open(t, `/t/${id}`);
+  await page.locator('.views').getByRole('button', { name: 'Read Recipe', exact: true }).click();
+  await page.getByRole('button', { name: /^Prompts only/ }).click();
+  const jumps = page.locator('.rcp-list .rcp-then button');
+  assert.deepEqual([await page.locator('.rcp-list .turn-you').count(), await jumps.count()], [prompts, prompts]);
+  assert.deepEqual(await jumps.allInnerTexts(), ['Open Step 2 in the timeline', 'Open Step 3 in the timeline', 'Open Step 5 in the timeline', 'Open Step 7 in the timeline', 'Open Step 8 in the timeline']);
+  assert.match(await page.locator('.rcp-list .rcp-then').nth(1).innerText(), /No reply or tool calls recorded in this turn/);
+  await jumps.nth(1).click();
+  await page.locator('.ctl .pos').filter({ hasText: `Step 3 of ${bundle.steps.length}` }).waitFor();
+  assert.deepEqual(problems, []);
+});
+
+await test('two checkpoints at one commit both show in the recipe, and a failing test run reads as it was recorded', async t => {
+  const bundle = structuredClone(film);
+  bundle.title = 'One commit, two cuts';
+  const [commit, second] = bundle.steps.filter(step => step.checkpoint?.asset);
+  const between = bundle.steps[second.index - 1];
+  delete between.prompt; delete between.promptEdited; between.kind = 'milestone';
+  second.commit = commit.commit;
+  second.checkpoint.tests = { status: 'fail', summary: '36/38 passed, 2 failed' };
+  bundle.provenance.stepHashes = await computeStepHashes(bundle.steps);
+  const published = await fetch(server.origin + '/api/traces', { method: 'POST', headers: { 'CF-Connecting-IP': '192.0.2.73' }, body: canonicalJson(bundle) });
+  assert.equal(published.status, 201, await published.clone().text());
+  const { id } = await published.json();
+  const { page, problems } = await open(t, `/t/${id}#s${second.index + 1}`);
+  await page.locator('main.stage .shot .frame').waitFor();
+  const card = await page.locator('main.stage .agent-card .cx-parts').innerText();
+  assert.match(card, /tests fail: 36\/38 passed, 2 failed/);
+  assert.doesNotMatch(card, /tests failed|tests passed/);
+  await page.locator('.views').getByRole('button', { name: 'Read Recipe', exact: true }).click();
+  const first = page.locator('.rcp-list > li').first();
+  assert.equal(await first.locator('.rcp-shot').count(), 2);
+  assert.deepEqual(await first.locator('.rcp-shot video').evaluateAll(videos => videos.map(video => video.getAttribute('src').split('/').at(-1))), [commit.checkpoint.video, second.checkpoint.video]);
+  assert.match(await first.locator('.agent-card .cx-parts').innerText(), /tests fail: 36\/38 passed, 2 failed/);
+  assert.deepEqual(problems, []);
+});
+
+await test('the wheel over the compacted line leaves Show full response & actions where it is', async t => {
+  const step = film.steps.findIndex(s => !s.checkpoint?.asset && s.tools.length > 1 && s.messages.length) + 1;
+  for (const viewport of [DESKTOP.viewport, { width: 1280, height: 650 }]) {
+    const { page, problems } = await open(t, `/t/${filmId}#s${step}`, { viewport });
+    const line = page.locator('main.stage .thread-in > .turn-agent button.cx-line');
+    await line.waitFor();
+    await page.waitForFunction(() => document.querySelector('main.stage .thread-in > .turn-agent .cx').getAnimations({ subtree: true }).every(animation => animation.playState === 'finished'));
+    const before = await line.boundingBox();
+    await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+    for (let turn = 0; turn < 4; turn++) await page.mouse.wheel(0, 240);
+    await page.waitForTimeout(250);
+    const after = await line.boundingBox(), rail = await page.locator('main.stage .thread-in > .turn-agent .cx').evaluate(cx => ({ scrolled: cx.scrollTop, overflow: getComputedStyle(cx).overflowY }));
+    assert.deepEqual(rail, { scrolled: 0, overflow: 'visible' });
+    assert.ok(Math.abs(after.y - before.y) < 1, `the line moved from y=${before.y} to y=${after.y} at ${viewport.width}×${viewport.height}`);
+    assert.equal(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('button.cx-line'), [after.x + after.width / 2, after.y + after.height / 2]), true, 'the control is no longer under the pointer');
+    await line.click();
+    assert.equal(await line.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(problems, []);
+  }
+});
+
+await test('on a phone, dragging the timeline keeps the page 390 px wide and the timeline at the bottom of the window', async t => {
+  for (const step of [clipStep, film.steps.findIndex(s => !s.checkpoint?.asset) + 1]) {
+    const { page, problems } = await open(t, `/t/${filmId}#s${step}`, PHONE);
+    await page.locator('main.stage .transport').waitFor();
+    const reel = await page.locator('.reel').boundingBox(), y = reel.y + reel.height - 8;
+    const measure = () => page.evaluate(() => { const deck = document.querySelector('.transport').getBoundingClientRect(), tip = document.querySelector('.tip')?.getBoundingClientRect(); return { width: document.documentElement.scrollWidth, deckBottom: Math.round(deck.bottom), tipLeft: tip ? Math.round(tip.left) : null, tipRight: tip ? Math.round(tip.right) : null }; });
+    const rest = await measure();
+    assert.deepEqual([rest.width, rest.deckBottom], [390, 844]);
+    await page.mouse.move(reel.x + 4, y);
+    await page.mouse.down();
+    for (const x of [.3, .6, .9, .98]) {
+      await page.mouse.move(reel.x + reel.width * x, y, { steps: 4 });
+      const held = await measure();
+      assert.ok(held.tipLeft !== null && held.tipLeft >= 0 && held.tipRight <= 390, `the tooltip spans ${held.tipLeft}–${held.tipRight} px at ${x * 100}%`);
+      assert.deepEqual([held.width, held.deckBottom], [390, 844], `while holding at ${x * 100}%`);
+    }
+    await page.mouse.up();
     assert.deepEqual(problems, []);
   }
 });

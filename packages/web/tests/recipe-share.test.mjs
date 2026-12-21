@@ -64,11 +64,11 @@ await test('a build reads as chapters: a prompt opens one, a commit closes one, 
   assert.deepEqual([first.files, first.additions, first.deletions, first.tools, first.failed], [2, 124, 2, 3, 1]);
   assert.equal(first.commit.url, 'https://github.com/example/orchard/commit/1111111aaaaaaa');
   assert.equal(first.tests.status, 'pass');
-  assert.equal(first.checkpoint.before, -1);
+  assert.deepEqual(first.checkpoints.map(c => [c.step, c.before, c.caption]), [[1, -1, 'Three tiers']]);
   assert.equal(second.prompt, undefined);
-  assert.deepEqual([second.checkpoint.step, second.checkpoint.before], [3, 1]);
+  assert.deepEqual(second.checkpoints.map(c => [c.step, c.before, c.caption]), [[3, 1, undefined]]);
   assert.equal(third.prompt, undefined);
-  assert.equal(third.checkpoint, undefined);
+  assert.deepEqual(third.checkpoints, []);
 });
 
 await test('a prompt left out inside one session is not called a new session in Recipe or on the Stage', () => {
@@ -190,7 +190,7 @@ await test('the recipe shows prompt, checkpoint and one outcome line, and keeps 
   assert.match(html, /A new session starts here\. The publisher did not publish this session’s prompt\./);
   assert.doesNotMatch(html, /Same prompt|What the agent built/);
   assert.deepEqual([...html.matchAll(/class="cx-line".*?<\/button>/gs)].map(m => text(m[0].slice(m[0].indexOf('>') + 1))), [
-    'Worked for 3m 00s 3 actions 2 files +124 −2 1 failed, then carried on tests pass commit 1111111 Show full response &amp; actions', 'Worked for 3m 00s 2 actions 1 file +9 −5 commit 2222222 Show actions', 'Worked for 5m 00s 2 actions commit 3333333 Show full response &amp; actions',
+    'Worked for 3m 00s 3 actions 2 files +124 −2 1 failed, then carried on tests pass: 12 passed commit 1111111 Show full response &amp; actions', 'Worked for 3m 00s 2 actions 1 file +9 −5 commit 2222222 Show actions', 'Worked for 5m 00s 2 actions commit 3333333 Show full response &amp; actions',
   ]);
   assert.equal(html.match(/Compare before \/ after/g).length, 1);
   assert.match(html, new RegExp(`href="https://github.com/example/orchard/commit/1111111aaaaaaa"[^>]*>Open commit 1111111<`));

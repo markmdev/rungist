@@ -41,8 +41,11 @@ await test('agent work compacts to one line of real counts: time, actions, files
   assert.deepEqual([work.actions, work.files, work.additions, work.deletions, work.failed, work.commit, work.rows.length, work.took, work.empty], [10, 7, 233, 13, 0, '6e43bbf', 10, 60_000, false]);
   assert.equal(work.lead, 'Master the launch film');
   const tested = summary => compaction([{ ...master, checkpoint: { capturedBy: 'agent', tests: { status: 'pass', summary } } }]).parts.at(-2);
-  assert.deepEqual([tested('38/38 node --test'), tested('9 passed')], ['38/38 tests passed', 'tests pass']);
-  assert.equal(compaction([{ ...master, checkpoint: { capturedBy: 'agent', tests: { status: 'fail', summary: '36 / 38 node --test' } } }]).parts.at(-2), '36/38 tests failed');
+  assert.deepEqual([tested('38/38 node --test'), tested('9 passed'), tested('')], ['38/38 tests passed', 'tests pass: 9 passed', 'tests pass']);
+  assert.deepEqual([tested('36/38 passed, 2 skipped'), tested('12/12 passed, 1 error in teardown'), tested('1/1/2026 nightly')], ['tests pass: 36/38 passed, 2 skipped', 'tests pass: 12/12 passed, 1 error in teardown', 'tests pass: 1/1/2026 nightly']);
+  const failing = summary => compaction([{ ...master, checkpoint: { capturedBy: 'agent', tests: { status: 'fail', summary } } }]).parts.at(-2);
+  assert.deepEqual([failing('36/38 passed, 2 failed'), failing('38/38 node --test'), failing('')], ['tests fail: 36/38 passed, 2 failed', 'tests fail: 38/38 node --test', 'tests fail']);
+  assert.ok(!compaction([{ ...master, checkpoint: { capturedBy: 'agent', tests: { status: 'fail', summary: '36/38 passed, 2 failed' } } }]).parts.some(part => /tests failed|tests passed/.test(part)), 'a failing run was reworded');
   assert.deepEqual(compaction([step(0, { tools: [call('ls'), call('npm test', 1), call('npm test', 2), call('npm test')] })]).parts, ['Worked for 1m 00s', '4 actions', '2 failed, then carried on']);
   assert.deepEqual(compaction([step(0, { tools: [call('ls')], changes: { source: 'git', files: [file('one.ts', 1204, 0)] } })]).parts, ['Worked for 1m 00s', '1 action', '1 file', '+1,204 −0']);
   const twice = compaction([step(0, { tools: [call('a')], changes: { source: 'git', files: [file('same.ts', 5, 1)] } }), step(1, { tools: [call('b')], changes: { source: 'git', files: [file('same.ts', 2, 2), file('other.ts', 1, 0)] } })]);

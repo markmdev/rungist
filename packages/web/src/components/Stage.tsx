@@ -12,7 +12,7 @@ import { Compare } from './Compare.js';
 import { Split } from './icons.js';
 import { NexusCard } from './Nexus.js';
 import { Transport } from './Reel.js';
-import { AgentTurn, HumanGap, HumanTurn, Leds, NOTHING_RECORDED, agentBadge, promptLabel, promptPreview } from './Turn.js';
+import { AgentTurn, HumanGap, HumanTurn, Leds, NOTHING_RECORDED, Who, agentBadge, promptLabel, promptPreview } from './Turn.js';
 
 const glyph: Record<string, string> = { shell: '›', file: '✎', search: '⌕', web: '↗', image: '◩', mcp: '◇', other: '·' };
 const capturedBy = { agent: 'captured by the agent', 'rungist-checkpoint': 'rungist checkpoint', backfill: 'rendered later from the commit' } as const;
@@ -82,7 +82,7 @@ function Thread({ bundle, index, onStep, children }: { bundle: RunGistBundle; in
           return (
             <button type="button" className="earlier" key={chapter.number} onClick={() => onStep(chapter.steps[0])} title={`Go to ${sLabel(chapter.steps[0])}`}>
               {prompt && <span className={`turn turn-you ${live ? 'live' : 'past'}`}><span className="bubble">
-                <span className="who"><b>Human</b><span>{promptLabel(promptCount(bundle, prompt.step), total)}</span></span>
+                <Who label={promptLabel(promptCount(bundle, prompt.step), total)} edited={prompt.edited} />
                 <span className="bubble-text">{promptPreview(prompt.text, live ? 420 : 150, live ? 6 : 2)}</span>
               </span></span>}
               <span className="turn turn-agent past"><span className={`agent-card ${work.empty ? 'quiet' : ''}`}>
