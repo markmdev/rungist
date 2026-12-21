@@ -8,6 +8,7 @@ import { Stage } from '../dist/components/Stage.js';
 import { reel, units } from '../dist/lib/model.js';
 import { Player } from '../dist/lib/player.js';
 import { draft, readSession } from '../dist/lib/importer.js';
+import { compaction } from '../dist/lib/compaction.js';
 import { agentLink, badgeMarkdown, callRows, chapters, factLine, postLength, promptChapters, receiptName, recipeFacts, reportBlocks, sharePost, stepLink, when } from '../dist/lib/recipe.js';
 import { sampleCodex } from '../dist/lib/samples.js';
 
@@ -57,7 +58,7 @@ await test('a build reads as chapters: a prompt opens one, a commit closes one, 
   const told = chapters(story());
   assert.deepEqual(told.map(c => c.steps), [[0, 1], [2, 3], [4, 5, 6]]);
   assert.deepEqual(told.map(c => c.promptState), ['own', 'continues', 'unpublished']);
-  assert.deepEqual(told.map(c => c.headline), ['Add the pricing page', 'Align the tier cards', 'Ship the comparison table']);
+  assert.deepEqual(told.map(c => compaction(c.steps.map(i => story().steps[i])).lead), ['Add the pricing page', 'Align the tier cards', 'Ship the comparison table']);
   const [first, second, third] = told;
   assert.deepEqual(first.prompt, { step: 0, text: 'Build the pricing page with three tiers.', edited: true });
   assert.deepEqual([first.files, first.additions, first.deletions, first.tools, first.failed], [2, 124, 2, 3, 1]);
@@ -67,7 +68,6 @@ await test('a build reads as chapters: a prompt opens one, a commit closes one, 
   assert.equal(second.prompt, undefined);
   assert.deepEqual([second.checkpoint.step, second.checkpoint.before], [3, 1]);
   assert.equal(third.prompt, undefined);
-  assert.equal(third.report, 'Nothing was pushed.');
   assert.equal(third.checkpoint, undefined);
 });
 
@@ -89,17 +89,19 @@ await test('a prompt left out inside one session is not called a new session in 
 await test('Stage stops at unpublished prompts and session boundaries just like Recipe', () => {
   const bundle = story(), { steps } = bundle;
   const player = new Player(steps.map(units)), { calls } = reel(bundle);
-  const stage = step => text(renderToStaticMarkup(createElement(Stage, { bundle, calls, player, now: { step, call: 0, playing: false, speed: 1 } })));
+  const markup = step => renderToStaticMarkup(createElement(Stage, { bundle, calls, player, now: { step, call: 0, playing: false, speed: 1 } }));
+  const stage = step => text(markup(step)), now = step => text(markup(step).replace(/<button type="button" class="earlier".*?<\/button>/gs, ''));
   assert.ok(stage(3).includes(steps[0].prompt));
+  assert.ok(stage(5).includes(steps[0].prompt), 'the earlier exchange left the thread');
   assert.match(stage(3), /Step 4 of 7 Click a step to scrub v1 → v2 /);
   assert.equal(chapters(bundle).at(-1).promptState, 'unpublished');
-  assert.ok(!stage(5).includes(steps[0].prompt), 'inherited the preceding session’s prompt');
+  assert.ok(!now(5).includes(steps[0].prompt), 'inherited the preceding session’s prompt');
   assert.match(stage(4), /A new session starts here\. The publisher did not publish this session’s prompt\./);
   assert.match(stage(5), /The publisher did not publish this session’s prompt\./);
   assert.doesNotMatch(stage(5), /A new session starts here/, 'repeated the session start on a later step');
   steps[4].kind = 'milestone';
   assert.equal(chapters(bundle).at(-1).promptState, 'none');
-  assert.ok(!stage(5).includes(steps[0].prompt), 'crossed a session boundary');
+  assert.ok(!now(5).includes(steps[0].prompt), 'crossed a session boundary');
   assert.match(stage(4), /A new session starts here\. No prompt was recorded for this session\./);
   assert.match(stage(5), /No prompt was recorded for this session\./);
   assert.doesNotMatch(stage(5), /A new session starts here/, 'repeated the session start on a later step');
@@ -117,7 +119,7 @@ await test('a run with no commits still tells one chapter per prompt', async () 
   const bundle = await sample(), told = chapters(bundle);
   assert.equal(told.length, bundle.steps.filter(s => s.kind === 'prompt').length);
   assert.deepEqual(told.flatMap(c => c.steps), bundle.steps.map(s => s.index));
-  assert.ok(told.every(c => c.prompt && !c.commit && c.headline));
+  assert.ok(told.every(c => c.prompt && !c.commit));
 });
 
 await test('the fact line states only what the bundle holds', async () => {
@@ -186,14 +188,13 @@ await test('the recipe shows prompt, checkpoint and one outcome line, and keeps 
   assert.match(html, /edited by the publisher/);
   assert.equal(html.match(/Copy prompt/g).length, 1);
   assert.match(html, /A new session starts here\. The publisher did not publish this session’s prompt\./);
-  assert.match(html, /Same prompt\. The agent keeps going/);
+  assert.doesNotMatch(html, /Same prompt|What the agent built/);
   assert.deepEqual([...html.matchAll(/class="cx-line".*?<\/button>/gs)].map(m => text(m[0].slice(m[0].indexOf('>') + 1))), [
-    '3 actions 2 files +124 −2 1 failed, then carried on screenshot checkpoint Expand', '2 actions 1 file +9 −5 screenshot checkpoint Expand', '2 actions commit 3333333 Expand',
+    'Worked for 3m 00s 3 actions 2 files +124 −2 1 failed, then carried on tests pass commit 1111111 Show full response &amp; actions', 'Worked for 3m 00s 2 actions 1 file +9 −5 commit 2222222 Show actions', 'Worked for 5m 00s 2 actions commit 3333333 Show full response &amp; actions',
   ]);
   assert.equal(html.match(/Compare before \/ after/g).length, 1);
-  assert.match(html, new RegExp(`href="https://github.com/example/orchard/commit/1111111aaaaaaa"[^>]*>commit 1111111<`));
+  assert.match(html, new RegExp(`href="https://github.com/example/orchard/commit/1111111aaaaaaa"[^>]*>Open commit 1111111<`));
   assert.match(html, /\+124/);
-  assert.match(html, /tests pass/);
   assert.match(html, /Share this build/);
   assert.equal(html.match(/aria-expanded="false"/g).length >= 3, true);
   assert.doesNotMatch(html, /aria-expanded="true"/);

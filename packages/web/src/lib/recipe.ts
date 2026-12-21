@@ -8,7 +8,6 @@ export interface Chapter {
   number: number; steps: number[]; session: number; startedAt: string; endedAt: string;
   prompt: { step: number; text: string; edited: boolean } | undefined;
   promptState: 'own' | 'continues' | 'unpublished' | 'none'; newSession: boolean;
-  headline: string; report: string | undefined;
   commit: { step: number; sha: string; subject: string; url: string | undefined } | undefined;
   files: number; additions: number; deletions: number; tools: number; failed: number;
   tests: Checkpoint['tests'];
@@ -20,7 +19,17 @@ const subjectOf = (message: string): string => {
   const subject = firstLine(message).replace(/^[a-z]+(?:\([^)]*\))?!?:\s+/, '');
   return subject ? subject[0].toUpperCase() + subject.slice(1) : firstLine(message);
 };
-const firstSentence = (text: string): string => firstLine(text).replace(/[*`]/g, '').match(/^.*?[.!?](?=\s|$)/)?.[0] ?? firstLine(text).replace(/[*`]/g, '');
+const LEAD = 220;
+// WHY: the lead is only ever the agent's own record (commit, caption, reply), so a prompt can never be shown as its answer.
+export function leadOf(steps: readonly RunStep[]): string | undefined {
+  const commit = steps.findLast(s => s.commit)?.commit, caption = steps.findLast(s => s.checkpoint?.caption?.trim())?.checkpoint?.caption?.trim();
+  if (commit) return clipWords(subjectOf(commit.message), LEAD);
+  if (caption) return clipWords(caption, LEAD);
+  const said = steps.flatMap(s => s.messages).findLast(m => m.trim());
+  if (!said) return undefined;
+  const line = firstLine(said).replace(/[*`]/g, ''), [, first, second] = line.match(/^(.*?[.!?])(?:\s+(.*?[.!?]))?(?=\s|$)/) ?? [];
+  return clipWords(first === undefined ? line : second !== undefined && first.length + second.length < LEAD ? `${first} ${second}` : first, LEAD);
+}
 
 export function chapters(bundle: RunGistBundle): Chapter[] {
   const { steps } = bundle, groups: { steps: number[]; opens: boolean }[] = [];
@@ -33,7 +42,9 @@ export function chapters(bundle: RunGistBundle): Chapter[] {
   }
   const merged: typeof groups = [];
   for (const group of groups) {
-    const before = merged.at(-1), hasCommit = group.steps.some(i => steps[i].commit);
+    const before = merged.at(-1), closed = before?.steps.findLast(i => steps[i].commit), sha = closed === undefined ? undefined : steps[closed].commit?.sha;
+    // WHY: a checkpoint taken after a commit cites that same commit, so it belongs to the chapter the commit closed.
+    const hasCommit = group.steps.some(i => steps[i].commit && steps[i].commit?.sha !== sha);
     if (before && !group.opens && !hasCommit) before.steps.push(...group.steps);
     else merged.push(group);
   }
@@ -44,15 +55,12 @@ export function chapters(bundle: RunGistBundle): Chapter[] {
     const paths = new Set<string>();
     let additions = 0, deletions = 0;
     for (const step of mine) for (const file of step.changes?.files ?? []) { paths.add(file.path); additions += file.additions; deletions += file.deletions; }
-    const report = mine.flatMap(s => s.messages).findLast(m => m.trim())?.trim();
     const own = group.opens && first.prompt?.trim() ? { step: first.index, text: first.prompt.trim(), edited: first.promptEdited === true } : undefined;
     const missing = group.opens && !own ? promptForStep(steps, first.index) : undefined;
     const caption = shot?.checkpoint?.caption?.trim() || undefined;
     return {
       number: n + 1, steps: group.steps, session: first.session, startedAt: first.startedAt, endedAt: final.endedAt,
       prompt: own, promptState: own ? 'own' : !missing ? 'continues' : missing.kind === 'unpublished' ? 'unpublished' : 'none', newSession: !!missing && missing.kind !== 'own' && missing.newSession,
-      headline: clipWords(committed?.commit ? subjectOf(committed.commit.message) : caption ?? (report ? firstSentence(report) : own ? firstLine(own.text) : final.title), 110),
-      report,
       commit: committed?.commit ? { step: committed.index, sha: committed.commit.sha, subject: firstLine(committed.commit.message), url: repo ? `${repo}/commit/${committed.commit.sha}` : undefined } : undefined,
       files: paths.size, additions, deletions, tools: mine.reduce((sum, s) => sum + s.tools.length, 0),
       failed: mine.reduce((sum, s) => sum + s.tools.filter(t => t.exitCode !== undefined && t.exitCode !== 0).length, 0),

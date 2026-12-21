@@ -140,12 +140,12 @@ await test('pressing the compacted line opens the panel beneath it to its real h
   for (let step = 1; step <= film.steps.length && !found; step++) {
     await page.goto(`${server.origin}/t/${filmId}?step=${step}`);
     await page.locator('main.stage').waitFor();
-    if (await page.locator('main.stage .cx-line').count()) found = step;
+    if (await page.locator('main.stage button.cx-line').count()) found = step;
   }
   assert.ok(found > 0, 'no step of the film shows compacted agent work');
   const height = () => page.evaluate(() => document.querySelector('main.stage .cx-body').getBoundingClientRect().height);
   const settle = wanted => page.waitForFunction(open => { const body = document.querySelector('main.stage .cx-body'); return body.inert !== open && body.getAnimations({ subtree: true }).length === 0 && document.querySelector('main.stage .cx').getAnimations().length === 0; }, wanted);
-  const line = page.locator('main.stage .cx-line');
+  const line = page.locator('main.stage button.cx-line');
   assert.equal(await line.getAttribute('aria-expanded'), 'false');
   const closed = await height();
   await line.click();
@@ -611,8 +611,8 @@ await test('short desktop windows keep a visible checkpoint frame and unknown pa
   const box = await page.locator('.shot .frame').boundingBox();
   assert.ok(box && box.width >= 200 && box.height >= 120, `expected visible frame at 1280x650, got ${JSON.stringify(box)}`);
   await page.setViewportSize({ width: 1100, height: 800 });
-  const expand = page.locator('.eyebrow button', { hasText: /Show all/i });
-  if (await expand.count()) await expand.first().click();
+  await page.getByRole('button', { name: 'Show full prompt' }).click();
+  await page.getByRole('button', { name: 'Show less' }).waitFor();
   const box2 = await page.locator('.shot .frame').boundingBox();
   assert.ok(box2 && box2.width >= 200 && box2.height >= 120, `expected visible frame with prompt expanded, got ${JSON.stringify(box2)}`);
   assert.deepEqual(problems, []);
@@ -623,6 +623,71 @@ await test('short desktop windows keep a visible checkpoint frame and unknown pa
   assert.equal(await miss.page.locator('.shot .frame').count(), 0);
   assert.ok(miss.problems.includes('404 /mistyped-route-404'));
   assert.deepEqual(miss.problems.filter(item => item !== '404 /mistyped-route-404' && !item.includes('status of 404')), []);
+});
+
+// WHY: alignment and contrast are facts of the laid-out page, so they are measured in the browser against the column each turn sits in.
+const sides = (page, column) => page.evaluate(column => {
+  const col = document.querySelector(column), you = [...col.querySelectorAll('.turn-you:not(.past) .bubble')].at(-1).getBoundingClientRect(), agent = [...col.querySelectorAll('.turn-agent:not(.past) .agent-card')].at(-1).getBoundingClientRect();
+  const style = getComputedStyle(col), box = col.getBoundingClientRect(), left = box.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth), right = box.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+  return { youRight: Math.round(right - you.right), youLeft: Math.round(you.left - left), agentLeft: Math.round(agent.left - left), agentRight: Math.round(right - agent.right), promptFirst: you.top < agent.top, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+}, column);
+const contrast = (page, selectors) => page.evaluate(selectors => {
+  const parse = c => { const p = c.match(/rgba?\(([^)]+)\)/)[1].split(/[,\s/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; };
+  const lum = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  return selectors.map(selector => {
+    const el = document.querySelector(selector), ink = parse(getComputedStyle(el).color), grounds = [];
+    for (let node = el; node && !grounds.length; node = node.parentElement) {
+      const style = getComputedStyle(node), solid = parse(style.backgroundColor);
+      if (style.backgroundImage !== 'none') grounds.push(...[...style.backgroundImage.matchAll(/rgba?\([^)]+\)/g)].map(m => parse(m[0])));
+      else if (solid[3] === 1) grounds.push(solid);
+    }
+    return [selector, Math.min(...grounds.map(ground => { const [hi, lo] = [lum(ink), lum(ground)].sort((a, b) => b - a); return (hi + .05) / (lo + .05); }))];
+  });
+}, selectors);
+
+await test('the human prompt sits on the right and the agent’s reply on the left, in the Time Machine and the recipe, on a desktop, a short laptop and a phone', async t => {
+  for (const [device, wide] of [[DESKTOP, true], [{ viewport: { width: 1280, height: 650 } }, true], [PHONE, false]]) {
+    const { page, problems } = await open(t, `/t/${filmId}?step=${clipStep}`, device);
+    await page.locator('main.stage .shot .frame').waitFor();
+    const stage = await sides(page, 'main.stage .focus'), frame = await page.locator('main.stage .shot .frame').boundingBox(), card = await page.locator('main.stage .agent-card').boundingBox();
+    assert.ok(stage.youRight <= 1 && stage.youLeft >= 20 && stage.agentLeft <= 1 && stage.promptFirst, `Time Machine at ${device.viewport.width}: ${JSON.stringify(stage)}`);
+    assert.ok(frame.height > 100 && frame.width >= 200, `the checkpoint frame is ${frame.width}×${frame.height} at ${device.viewport.width}×${device.viewport.height}`);
+    assert.ok(wide ? card.x + card.width <= frame.x : card.y >= frame.y + frame.height, 'the agent card sits beside the monitor on a wide window and below it on a phone');
+    assert.equal(stage.overflow, 0);
+    await page.locator('.views').getByRole('button', { name: 'Read Recipe', exact: true }).click();
+    await page.locator('.rcp-in .turn-agent').first().waitFor();
+    const read = await sides(page, 'main.rcp .rcp-list');
+    assert.ok(read.youRight <= 1 && read.youLeft >= 20 && read.agentLeft <= 1 && read.agentRight >= 20 && read.promptFirst, `Read Recipe at ${device.viewport.width}: ${JSON.stringify(read)}`);
+    assert.equal(read.overflow, 0);
+    assert.equal(await page.locator('.rcp-in').evaluate(sheet => getComputedStyle(sheet).backgroundColor), 'rgb(255, 255, 255)');
+    assert.deepEqual(problems, []);
+  }
+});
+
+await test('a run with no pictures fills the Time Machine with its conversation, and its words pass AA on both palettes', async t => {
+  const bundle = structuredClone(film);
+  bundle.title = 'A build told only in words';
+  bundle.assets = [];
+  for (const step of bundle.steps) delete step.checkpoint;
+  bundle.provenance.stepHashes = await computeStepHashes(bundle.steps);
+  const published = await fetch(server.origin + '/api/traces', { method: 'POST', body: canonicalJson(bundle) });
+  assert.equal(published.status, 201);
+  const { id } = await published.json(), last = bundle.steps.length;
+  for (const palette of ['sky', 'cream']) for (const device of [DESKTOP, PHONE]) {
+    const { page, problems } = await open(t, `/t/${id}?palette=${palette}#s${last}`, device);
+    await page.locator('main.stage .thread').waitFor();
+    assert.equal(await page.locator('main.stage .shot, main.stage .bezel, main.stage img').count(), 0);
+    assert.ok(await page.locator('main.stage .thread .earlier').count() > 0, 'the earlier turns are missing');
+    const thread = await page.locator('main.stage .thread').boundingBox(), deck = await page.locator('main.stage .transport').boundingBox(), views = await page.locator('.views').boundingBox();
+    const now = await page.locator('main.stage .thread-in > .turn').last().boundingBox();
+    assert.ok(thread.height >= (deck.y - (views.y + views.height)) * .8, `the thread is ${thread.height}px of the ${deck.y - (views.y + views.height)}px above the timeline`);
+    assert.ok(now.y + now.height <= deck.y && deck.y - (now.y + now.height) <= 48, `the current turn ends ${deck.y - (now.y + now.height)}px above the timeline`);
+    const at = await sides(page, 'main.stage .thread');
+    assert.ok(at.youRight <= 1 && at.youLeft >= 20 && at.agentLeft <= 1 && at.promptFirst && at.overflow === 0, JSON.stringify(at));
+    const low = (await contrast(page, ['.thread-in > .turn-you .bubble-text', '.thread-in > .turn-you .who', '.thread-in > .turn-agent .who', '.thread-in > .turn-agent .cx-parts', '.thread-in > .turn-agent .agent-lead', '.earlier .bubble-text', '.earlier .cx-parts'])).filter(([, ratio]) => ratio < 4.5);
+    assert.deepEqual(low, [], `${palette} palette`);
+    assert.deepEqual(problems, []);
+  }
 });
 
 await browser.close();

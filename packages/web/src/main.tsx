@@ -3,6 +3,7 @@ import '@fontsource-variable/geist-mono/wght.css';
 import './styles.css';
 import './styles/share-recipe.css';
 import './styles/craft.css';
+import './styles/chat.css';
 import './styles/landing.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
