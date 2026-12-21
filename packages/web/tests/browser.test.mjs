@@ -864,6 +864,26 @@ await test('the Compare pickers stay inside the monitor with no sideways overflo
   }
 });
 
+await test('the Compare pickers stay above the divider when the wipe overlaps either corner', async t => {
+  for (const device of [{ viewport: { width: 1280, height: 650 } }, PHONE]) {
+    const { page, problems } = await open(t, `/t/${filmId}#s6`, device);
+    await compareButton(page).click();
+    for (const [tag, steps] of [['.tagL', ['ArrowLeft', 16]], ['.tagR', ['ArrowRight', 32]]]) {
+      await page.locator('.divider').focus();
+      for (let i = 0; i < steps[1]; i++) await page.keyboard.press(steps[0]);
+      const expected = (await compared(page)).wipe;
+      const box = await page.locator(tag).boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      assert.equal(await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.tagName, [x, y]), 'SELECT', `${tag} covered at ${expected}%`);
+      if (device.hasTouch) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+      await page.keyboard.press('Escape');
+      assert.equal((await compared(page)).wipe, expected, `pressing ${tag} moved the wipe from ${expected}%`);
+    }
+    assert.deepEqual(problems, []);
+  }
+});
+
 await browser.close();
 await server.close();
 db.close();
