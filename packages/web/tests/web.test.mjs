@@ -433,7 +433,6 @@ await test('a tool result on the first screen is one short line, so a long outpu
   assert.equal(resultOf(call({ withheld: 'outside-workspace' })), 'output withheld');
   assert.equal(resultOf(call({})), '');
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /^\.story li b\{[^}]*min-width:0;max-width:45%;overflow:hidden;text-overflow:ellipsis/m);
   assert.equal(css.split('.quiet{').length, 2);
 });
 

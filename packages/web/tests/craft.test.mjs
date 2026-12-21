@@ -9,6 +9,7 @@ import { Flagships, Gallery, flagshipFacts, medium, shortTitle } from '../dist/c
 import { RecipeView } from '../dist/components/RecipeView.js';
 import { Mark, Rosette } from '../dist/components/Rosette.js';
 import { Stage } from '../dist/components/Stage.js';
+import { AgentTurn, HumanTurn, promptPreview } from '../dist/components/Turn.js';
 import { compaction } from '../dist/lib/compaction.js';
 import { clipUrl, reel, units } from '../dist/lib/model.js';
 import { Player } from '../dist/lib/player.js';
@@ -34,27 +35,57 @@ const film = () => ({
   redaction: { engineVersion: 'x', dropped: [], replaced: [], withheldOutputs: 0 }, provenance: { algorithm: 'sha256-chain-v1', stepHashes: ['e'.repeat(64), 'f'.repeat(64)] },
 });
 
-await test('agent work compacts to one line of real counts: actions, files, lines and the outcome', () => {
-  const work = compaction([master], assets);
-  assert.deepEqual(work.parts, ['10 actions', '7 files', '+233 −13', 'MP4 checkpoint rendered']);
-  assert.deepEqual([work.actions, work.files, work.additions, work.deletions, work.failed, work.commit, work.rows.length], [10, 7, 233, 13, 0, '6e43bbf', 10]);
-  assert.deepEqual(compaction([master], assets.slice(0, 1)).parts.at(-1), 'screenshot checkpoint');
-  assert.deepEqual(compaction([{ ...master, checkpoint: { capturedBy: 'agent', tests: { status: 'pass', summary: '9 passed' } } }]).parts.at(-1), 'tests pass');
-  assert.deepEqual(compaction([{ ...master, checkpoint: undefined }]).parts.at(-1), 'commit 6e43bbf');
-  assert.deepEqual(compaction([step(0, { tools: [call('ls'), call('npm test', 1), call('npm test', 2), call('npm test')] })]).parts, ['4 actions', '2 failed, then carried on']);
-  assert.deepEqual(compaction([step(0, { tools: [call('ls')], changes: { source: 'git', files: [file('one.ts', 1204, 0)] } })]).parts, ['1 action', '1 file', '+1,204 −0']);
+await test('agent work compacts to one line of real counts: time, actions, files, lines, tests and the commit', () => {
+  const work = compaction([master]);
+  assert.deepEqual(work.parts, ['Worked for 1m 00s', '10 actions', '7 files', '+233 −13', 'commit 6e43bbf']);
+  assert.deepEqual([work.actions, work.files, work.additions, work.deletions, work.failed, work.commit, work.rows.length, work.took, work.empty], [10, 7, 233, 13, 0, '6e43bbf', 10, 60_000, false]);
+  assert.equal(work.lead, 'Master the launch film');
+  const tested = summary => compaction([{ ...master, checkpoint: { capturedBy: 'agent', tests: { status: 'pass', summary } } }]).parts.at(-2);
+  assert.deepEqual([tested('38/38 node --test'), tested('9 passed'), tested('')], ['38/38 tests passed', 'tests pass: 9 passed', 'tests pass']);
+  assert.deepEqual([tested('36/38 passed, 2 skipped'), tested('12/12 passed, 1 error in teardown'), tested('1/1/2026 nightly')], ['tests pass: 36/38 passed, 2 skipped', 'tests pass: 12/12 passed, 1 error in teardown', 'tests pass: 1/1/2026 nightly']);
+  const failing = summary => compaction([{ ...master, checkpoint: { capturedBy: 'agent', tests: { status: 'fail', summary } } }]).parts.at(-2);
+  assert.deepEqual([failing('36/38 passed, 2 failed'), failing('38/38 node --test'), failing('')], ['tests fail: 36/38 passed, 2 failed', 'tests fail: 38/38 node --test', 'tests fail']);
+  assert.ok(!compaction([{ ...master, checkpoint: { capturedBy: 'agent', tests: { status: 'fail', summary: '36/38 passed, 2 failed' } } }]).parts.some(part => /tests failed|tests passed/.test(part)), 'a failing run was reworded');
+  assert.deepEqual(compaction([step(0, { tools: [call('ls'), call('npm test', 1), call('npm test', 2), call('npm test')] })]).parts, ['Worked for 1m 00s', '4 actions', '2 failed, then carried on']);
+  assert.deepEqual(compaction([step(0, { tools: [call('ls')], changes: { source: 'git', files: [file('one.ts', 1204, 0)] } })]).parts, ['Worked for 1m 00s', '1 action', '1 file', '+1,204 −0']);
   const twice = compaction([step(0, { tools: [call('a')], changes: { source: 'git', files: [file('same.ts', 5, 1)] } }), step(1, { tools: [call('b')], changes: { source: 'git', files: [file('same.ts', 2, 2), file('other.ts', 1, 0)] } })]);
-  assert.deepEqual(twice.parts, ['2 actions', '2 files', '+8 −3']);
-  assert.deepEqual(compaction([step(0, { kind: 'prompt', prompt: 'Only words.' })]).parts, []);
+  assert.deepEqual(twice.parts, ['Worked for 3m 00s', '2 actions', '2 files', '+8 −3']);
+});
+
+await test('the compacted time is the span of the turn, reads like a clock, and is left out when the log has no reliable clock', () => {
+  const long = step(0, { startedAt: '2026-12-15T23:02:07.000Z', endedAt: '2026-12-16T02:46:55.000Z', tools: [call('bun run build'), call('ffmpeg -i a.mp4'), call('ffmpeg -i b.jpg')], messages: ['First note.', '  ', 'The longer show run caught a 67 ms frame. Two earlier builds ran that section smoothly. I’ll keep the delay in the reported numbers.'] });
+  const work = compaction([long]);
+  assert.deepEqual(work.parts, ['Worked for 3h 44m', '3 actions']);
+  assert.deepEqual(work.messages, ['First note.', long.messages[2]]);
+  assert.equal(work.lead, 'The longer show run caught a 67 ms frame. Two earlier builds ran that section smoothly.');
+  assert.deepEqual(compaction([long], false).parts, ['3 actions']);
+  assert.equal(compaction([long], false).took, undefined);
+  assert.deepEqual(compaction([step(0, { startedAt: at(0), endedAt: '2026-12-19T10:00:00.400Z', tools: [call('ls')] })]).parts, ['1 action']);
+  assert.deepEqual(compaction([step(0, { messages: ['Done.', 'All 107 flight tests passed.'] })]).parts, ['Worked for 1m 00s', '2 messages']);
+});
+
+await test('a turn with nothing recorded is empty, and a prompt is never repeated as the agent’s summary', () => {
+  const bare = compaction([step(0, { kind: 'prompt', prompt: 'Only words.' })]);
+  assert.deepEqual([bare.parts, bare.empty, bare.lead, bare.took, bare.messages], [[], true, undefined, undefined, []]);
+  assert.equal(compaction([step(0, { kind: 'prompt', prompt: 'Only words.', title: 'User prompt', messages: ['  '] })]).lead, undefined);
+  const ran = compaction([step(0, { kind: 'prompt', prompt: 'Find the docs.', title: 'web search', tools: [call('search docs')] })]);
+  assert.deepEqual([ran.lead, ran.empty], ['web search', false]);
+  assert.equal(compaction([step(0, { prompt: 'Fix it.', messages: ['Fixed the **retry** loop in `retry.ts`. Nothing else changed.'] })]).lead, 'Fixed the retry loop in retry.ts. Nothing else changed.');
+  assert.equal(compaction([step(0, { messages: ['Longer report.'], checkpoint: { capturedBy: 'agent', asset: POSTER, caption: ' First cut ' } })]).lead, 'First cut');
+  assert.equal(compaction([step(0, { checkpoint: { capturedBy: 'agent', asset: POSTER } })]).empty, false);
+  const html = renderToStaticMarkup(createElement(AgentTurn, { badge: 'Codex', work: bare, variant: 'recipe' }));
+  assert.match(html, /^<div class="turn turn-agent"><section class="agent-card quiet" aria-label="Agent reply">/);
+  assert.equal(plain(html), 'Agent Codex No reply or tool calls recorded in this turn');
+  assert.doesNotMatch(html, /<button|cx-line|agent-lead|Only words/);
 });
 
 await test('the compaction rail is one collapsed line that names its panel, and opens to every call', () => {
-  const work = compaction([film().steps[0], master], assets);
+  const work = compaction([film().steps[0], master]);
   const shut = renderToStaticMarkup(createElement(CompactionRail, { work, variant: 'stage' }));
   const [, controls] = shut.match(/<button type="button" class="cx-line" aria-expanded="false" aria-controls="([^"]+)">/);
   assert.ok(shut.includes(`<div class="cx-body" id="${controls}" inert="">`));
   assert.match(shut, /^<div class="cx stage\s+melts\s*">/);
-  assert.equal(plain(shut.match(/<button.*?<\/button>/s)[0]), '13 actions 7 files +233 −13 1 failed, then carried on MP4 checkpoint rendered Expand');
+  assert.equal(plain(shut.match(/<button.*?<\/button>/s)[0]), 'Worked for 3m 00s 13 actions 7 files +233 −13 1 failed, then carried on commit 6e43bbf Show actions');
   assert.equal(shut.split('<button').length, 2);
   const ghost = shut.match(/<div class="cx-ghost" aria-hidden="true">(.*?)<\/div><\/div>/s)[1];
   assert.equal(ghost.split('<span').length - 1, 6);
@@ -64,9 +95,17 @@ await test('the compaction rail is one collapsed line that names its panel, and 
   assert.match(open, /^<div class="cx recipe open\s*">/);
   assert.match(open, /<button type="button" class="cx-line" aria-expanded="true"/);
   assert.doesNotMatch(open, /inert|cx-ghost/);
-  assert.match(open, /Collapse<\/em>.*<p class="extra">diffs<\/p>/s);
+  assert.match(open, /Hide<\/em>.*<p class="extra">diffs<\/p>/s);
   assert.equal(renderToStaticMarkup(createElement(CompactionRail, { work: compaction([step(0, { kind: 'prompt', prompt: 'Only words.' })]), variant: 'stage' })), '');
   assert.doesNotMatch(renderToStaticMarkup(createElement(CompactionRail, { work: compaction([step(0, { tools: [call('ls')] })]), variant: 'stage' })), /cx-ghost|melts/);
+  const said = step(0, { messages: ['The page is in place.\n\n- Three tiers render\n- Tests pass', 'Nothing was pushed.'] });
+  const words = renderToStaticMarkup(createElement(CompactionRail, { work: compaction([said]), variant: 'recipe' }));
+  assert.match(words, /<em>Show full response<\/em>/);
+  assert.match(words, /<div class="said"><p>The page is in place\.<\/p><ul><li>Three tiers render<\/li><li>Tests pass<\/li><\/ul><p>Nothing was pushed\.<\/p><\/div>/);
+  assert.doesNotMatch(words, /cx-rows/);
+  assert.match(renderToStaticMarkup(createElement(CompactionRail, { work: compaction([{ ...said, tools: [call('ls')] }]), variant: 'recipe' })), /<em>Show full response &amp; actions<\/em>/);
+  const still = renderToStaticMarkup(createElement(CompactionRail, { work: compaction([step(0, { endedAt: at(0), checkpoint: { capturedBy: 'agent', asset: POSTER, tests: { status: 'pass', summary: '11/11 node --test' } } })]), variant: 'stage' }));
+  assert.equal(still, '<div class="cx stage"><p class="cx-line"><span class="cx-parts"><span>11/11 tests passed</span></span></p></div>');
 });
 
 await test('a clip checkpoint is a native video served from its run, with its still as the poster and its own controls', () => {
@@ -85,11 +124,12 @@ await test('the Time Machine and the recipe both play the cut at its step, and a
   const stage = renderToStaticMarkup(createElement(Stage, { ...props, id: 'film-0123456789abcdef' }));
   assert.equal(stage.split('<video').length, 2);
   assert.ok(stage.includes(`src="/t/film-0123456789abcdef/media/${FILM}" poster="/a/${POSTER}"`));
-  assert.match(plain(stage), /10 actions 7 files \+233 −13 MP4 checkpoint rendered Expand/);
+  assert.match(plain(stage), /Worked for 1m 00s 10 actions 7 files \+233 −13 commit 6e43bbf Show actions/);
+  assert.match(plain(stage), /clip encoded later from the commit/);
   assert.match(stage, /class="cx-line" aria-expanded="false"/);
   const prompt = renderToStaticMarkup(createElement(Stage, { ...props, id: 'film-0123456789abcdef', now: { ...now, step: 0 } }));
   assert.doesNotMatch(prompt, /<video/);
-  assert.match(plain(prompt), /Master the film at sixty frames a second\..*3 actions 1 failed, then carried on Expand/);
+  assert.match(plain(prompt), /Master the film at sixty frames a second\..*Worked for 1m 00s 3 actions 1 failed, then carried on Show actions/);
   const draft = renderToStaticMarkup(createElement(Stage, props));
   assert.doesNotMatch(draft, /<video/);
   assert.ok(draft.includes(`src="/a/${POSTER}"`));
@@ -97,7 +137,7 @@ await test('the Time Machine and the recipe both play the cut at its step, and a
   const recipe = renderToStaticMarkup(createElement(RecipeView, { bundle, id: 'film-0123456789abcdef', onSelectStep() {}, onOpenCompare() {} }));
   assert.equal(recipe.split('<video').length, 2);
   assert.ok(recipe.includes(`src="/t/film-0123456789abcdef/media/${FILM}" poster="/a/${POSTER}"`));
-  assert.match(plain(recipe), /13 actions 7 files \+233 −13 1 failed, then carried on MP4 checkpoint rendered Expand/);
+  assert.match(plain(recipe), /Worked for 3m 00s 13 actions 7 files \+233 −13 1 failed, then carried on commit 6e43bbf Show actions/);
   assert.match(recipe, /<div class="cx-body" id="[^"]+" inert="">/);
 });
 
