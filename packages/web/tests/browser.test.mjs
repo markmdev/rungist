@@ -782,6 +782,88 @@ await test('on a phone, dragging the timeline keeps the page 390 px wide and the
   }
 });
 
+const shots = film.steps.flatMap((s, i) => s.checkpoint?.asset ? [{ step: i + 1, src: `/a/${s.checkpoint.asset}` }] : []);
+const compared = page => page.locator('.frame.split').evaluate(frame => {
+  const [before, after] = frame.querySelectorAll('img'), slider = frame.querySelector('.divider'), words = tag => [...frame.querySelector(tag).childNodes].filter(node => node.nodeType === 3).map(node => node.textContent).join('');
+  return { before: new URL(before.src).pathname, beforeAlt: before.alt, after: new URL(after.src).pathname, tags: [words('.tagL'), words('.tagR')], slider: slider.getAttribute('aria-label'), wipe: slider.getAttribute('aria-valuenow'), left: slider.style.left };
+});
+const compareButton = page => page.locator('main.stage .agent-acts .btn[aria-pressed]');
+
+await test('Compare opens on the previous checkpoint, and either side picks any checkpoint without moving the wipe', async t => {
+  assert.deepEqual(shots.map(shot => shot.step), [2, 4, 6]);
+  const { page, problems } = await open(t, `/t/${filmId}#s6`);
+  assert.equal(await compareButton(page).innerText(), 'Compare with Step 4');
+  await compareButton(page).click();
+  assert.deepEqual(await compared(page), { before: shots[1].src, beforeAlt: 'Step 4 before', after: shots[2].src, tags: ['Step 4 · BEFORE', 'Step 6 · AFTER'], slider: 'Compare Step 4 with Step 6', wipe: '50', left: '50%' });
+  await page.locator('.divider').focus();
+  for (let press = 0; press < 3; press++) await page.keyboard.press('ArrowRight');
+  assert.equal(new URL(page.url()).hash, '#s6');
+  for (const tag of ['.tagL', '.tagR']) {
+    const box = await page.locator(tag).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.press('Escape');
+    assert.equal((await compared(page)).wipe, '56', `pressing ${tag} moved the wipe`);
+  }
+  const before = page.getByLabel('Before checkpoint'), after = page.getByLabel('After checkpoint');
+  assert.deepEqual(await after.locator('option').evaluateAll(options => options.map(option => [option.value, option.disabled])), [['1', false], ['3', true], ['5', false]]);
+  await before.selectOption('1');
+  assert.deepEqual(await compared(page), { before: shots[0].src, beforeAlt: 'Step 2 before', after: shots[2].src, tags: ['Step 2 · BEFORE', 'Step 6 · AFTER'], slider: 'Compare Step 2 with Step 6', wipe: '56', left: '56%' });
+  await page.waitForFunction(() => [...document.querySelectorAll('.frame.split img')].every(img => img.complete && img.naturalWidth > 0));
+  await after.selectOption('3');
+  assert.deepEqual(await compared(page), { before: shots[0].src, beforeAlt: 'Step 2 before', after: shots[1].src, tags: ['Step 2 · BEFORE', 'Step 4 · AFTER'], slider: 'Compare Step 2 with Step 4', wipe: '56', left: '56%' });
+  assert.equal(await compareButton(page).innerText(), 'Hide compare');
+  for (const [step, tags] of [[4, ['Step 2 · BEFORE', 'Step 4 · AFTER']], [6, ['Step 4 · BEFORE', 'Step 6 · AFTER']]]) {
+    await page.locator(`main.stage .marks b[data-step="${step - 1}"]`).click();
+    await page.waitForURL(url => url.hash === `#s${step}`);
+    assert.deepEqual((await compared(page)).tags, tags, `jumping straight to Step ${step}`);
+  }
+  assert.deepEqual(problems, []);
+});
+
+await test('from the first checkpoint Compare opens first against last, and another run opens with Compare off', async t => {
+  const ids = [];
+  for (const title of ['Compare run one', 'Compare run two']) {
+    const published = await fetch(server.origin + '/api/traces', { method: 'POST', headers: { 'X-Admin-Token': env.ADMIN_TOKEN }, body: canonicalJson({ ...structuredClone(film), title }) });
+    assert.equal(published.status, 201);
+    ids.push((await published.json()).id);
+  }
+  const { page, problems } = await open(t, `/t/${ids[0]}#s2`);
+  assert.equal(await compareButton(page).innerText(), 'Compare with Step 6');
+  await compareButton(page).click();
+  assert.deepEqual(await compared(page), { before: shots[0].src, beforeAlt: 'Step 2 before', after: shots[2].src, tags: ['Step 2 · BEFORE', 'Step 6 · AFTER'], slider: 'Compare Step 2 with Step 6', wipe: '50', left: '50%' });
+  await page.getByLabel('After checkpoint').selectOption('3');
+  assert.deepEqual((await compared(page)).tags, ['Step 2 · BEFORE', 'Step 4 · AFTER']);
+  await page.locator('.views').getByRole('button', { name: 'Gallery', exact: true }).click();
+  await page.locator(`.gal a.gcard[href="/t/${ids[1]}"]`).click();
+  await page.waitForURL(url => url.pathname === `/t/${ids[1]}`);
+  await page.locator('main.stage .shot .frame').waitFor();
+  assert.equal(await page.locator('.frame.split').count(), 0);
+  assert.deepEqual([await compareButton(page).innerText(), await compareButton(page).getAttribute('aria-pressed')], ['Compare with Step 4', 'false']);
+  await compareButton(page).click();
+  assert.deepEqual((await compared(page)).tags, ['Step 4 · BEFORE', 'Step 6 · AFTER']);
+  assert.deepEqual(problems, []);
+});
+
+await test('the Compare pickers stay inside the monitor with no sideways overflow, and the timeline stays in the window', async t => {
+  for (const palette of ['sky', 'cream']) for (const device of [DESKTOP, { viewport: { width: 1280, height: 650 } }, PHONE]) {
+    const { page, problems } = await open(t, `/t/${filmId}?palette=${palette}#s2`, device), { width, height } = device.viewport, at = `${palette} ${width}×${height}`;
+    await compareButton(page).click();
+    const tag = await page.locator('.tagR').boundingBox();
+    if (device.hasTouch) await page.touchscreen.tap(tag.x + tag.width / 2, tag.y + tag.height / 2);
+    else await page.mouse.click(tag.x + tag.width / 2, tag.y + tag.height / 2);
+    await page.keyboard.press('Escape');
+    assert.equal((await compared(page)).wipe, '50', `pressing AFTER moved the wipe at ${at}`);
+    const seen = await page.evaluate(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect(), frame = box('.frame.split'), left = box('.tagL'), right = box('.tagR'), deck = box('main.stage .transport');
+      return { overflow: document.documentElement.scrollWidth - innerWidth, inside: left.left >= frame.left && right.right <= frame.right && left.top >= frame.top, gap: Math.round(right.left - left.right), frame: Math.round(frame.height), deck: Math.round(deck.bottom) };
+    });
+    assert.deepEqual([seen.overflow, seen.inside], [0, true], at);
+    assert.ok(seen.gap >= 8, `the pickers are ${seen.gap} px apart at ${at}`);
+    assert.ok(seen.frame > 100 && seen.deck <= height, `the monitor is ${seen.frame} px tall and the timeline ends at y=${seen.deck} at ${at}`);
+    assert.deepEqual(problems, []);
+  }
+});
+
 await browser.close();
 await server.close();
 db.close();

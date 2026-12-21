@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { RecipeView } from '../dist/components/RecipeView.js';
 import { Stage } from '../dist/components/Stage.js';
 import { HumanTurn, agentBadge, promptPreview } from '../dist/components/Turn.js';
-import { reel, units } from '../dist/lib/model.js';
+import { comparePair, reel, units } from '../dist/lib/model.js';
 import { Player } from '../dist/lib/player.js';
 import { chapters } from '../dist/lib/recipe.js';
 
@@ -55,7 +55,7 @@ await test('in the Time Machine a step with a screen shows the human prompt, the
   assert.doesNotMatch(html, /class="thread|class="earlier"/);
   const [bubble, card] = [html.match(/<section class="bubble ".*?<\/section>/s)[0], html.match(/<section class="agent-card ".*?<\/section>/s)[0]].map(plain);
   assert.equal(bubble, `Human Prompt 1 of 2 ${FIRST}`);
-  assert.equal(card, 'Agent Codex · nexus/auto Step 3 9/9 tests passed commit 1111111 Add the glaze mixer screenshot rungist checkpoint Inspect Diff &amp; Tools');
+  assert.equal(card, 'Agent Codex · nexus/auto Step 3 9/9 tests passed commit 1111111 Add the glaze mixer screenshot rungist checkpoint Compare with Step 6 Inspect Diff &amp; Tools');
   assert.equal(count(card, FIRST), 0);
   assert.match(stage(kiln(), 5), /Compare with Step 3/);
 });
@@ -171,4 +171,18 @@ await test('the stylesheet puts the human on the right and the agent on the left
   assert.match(css, /^\.sheet\{background:var\(--panel\);/m);
   assert.match(css, /^\.bubble\{[^}]*background:linear-gradient\(180deg,var\(--blue\),#1D55D6\);color:#fff/m);
   assert.match(css, /^\.reply\{[^}]*min-height:230px;display:grid;grid-template-columns:minmax\(280px,400px\) minmax\(0,1fr\)/m);
+});
+
+await test('Compare opens on the previous checkpoint, or first against last from the first one, and each side lists every checkpoint', () => {
+  const { steps } = kiln();
+  assert.deepEqual([5, 2, 4].map(index => comparePair(steps, index)), [{ before: 2, after: 5 }, { before: 2, after: 5 }, undefined]);
+  assert.equal(comparePair(steps.slice(0, 3), 2), undefined);
+  assert.match(stage(kiln(), 2), /aria-pressed="false">.*?Compare with Step 6<\/button>/);
+  assert.doesNotMatch(stage(run(steps.slice(0, 3)), 2), /Compare with|Hide compare/);
+  const html = stage(kiln(), 2, { compare: true });
+  assert.match(html, new RegExp(`<img src="/a/${SHOT}" alt="Step 3 before"[^>]*><img src="/a/${SHOT_2}" alt="Step 6"`));
+  assert.match(html, /role="slider"[^>]*aria-label="Compare Step 3 with Step 6"/);
+  assert.match(html, /<label class="tagL">Step 3 · BEFORE<svg.*?<select aria-label="Before checkpoint"><option value="2" selected="">Step 3 · v1: three sliders<\/option><option value="5" disabled="">Step 6 · Step 6<\/option><\/select><\/label>/);
+  assert.match(html, /<label class="tagR">Step 6 · AFTER<svg.*?<select aria-label="After checkpoint"><option value="2" disabled="">Step 3 · v1: three sliders<\/option><option value="5" selected="">Step 6 · Step 6<\/option><\/select><\/label>/);
+  assert.match(stage(kiln(), 5, { compare: true }), /Hide compare/);
 });
