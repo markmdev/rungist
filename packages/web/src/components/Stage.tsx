@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { RunGistBundle, RunStep } from '@rungist/core';
 import { dur, num, plural, sLabel, share, short } from '../lib/format.js';
-import { agentName, assetUrl, clipUrl, commandOf, failed, inputTokens, priorShot, promptForStep, measuredUsage, unpublishedPromptNote, recovered, resultOf, runMs, safeRepoUrl, stepMs, unreportedUsage } from '../lib/model.js';
+import { agentName, assetUrl, clipUrl, commandOf, comparePair, failed, inputTokens, promptForStep, measuredUsage, unpublishedPromptNote, recovered, resultOf, runMs, safeRepoUrl, shotSteps, stepMs, unreportedUsage } from '../lib/model.js';
 import type { ReelCall } from '../lib/model.js';
 import type { Player, Snapshot } from '../lib/player.js';
 import { scrollIntoBox } from '../lib/scroll.js';
@@ -17,6 +17,7 @@ import { AgentTurn, HumanGap, HumanTurn, Leds, NOTHING_RECORDED, Who, agentBadge
 const glyph: Record<string, string> = { shell: '›', file: '✎', search: '⌕', web: '↗', image: '◩', mcp: '◇', other: '·' };
 const capturedBy = { agent: 'captured by the agent', 'rungist-checkpoint': 'rungist checkpoint', backfill: 'rendered later from the commit' } as const;
 
+const captionOf = (step: RunStep): string => step.checkpoint?.caption?.trim() || step.title;
 const promptCount = (bundle: RunGistBundle, upTo = bundle.steps.length - 1): number => bundle.steps.slice(0, upTo + 1).filter(s => s.prompt?.trim()).length;
 
 function Human({ bundle, step, roomy }: { bundle: RunGistBundle; step: number; roomy: boolean }) {
@@ -34,12 +35,12 @@ function Visual({ bundle, id, index, compare }: { bundle: RunGistBundle; id: str
   const step = bundle.steps[index], shot = step.checkpoint?.asset, video = step.checkpoint?.video;
   if (!shot) return null;
   const meta = bundle.assets.find(a => a.sha256 === shot), ratio = Math.min(2.4, Math.max(1.25, meta ? meta.width / meta.height : 1.6));
-  const before = priorShot(bundle.steps, index), caption = step.checkpoint?.caption?.trim() || step.title, clip = video && bundle.assets.find(a => a.sha256 === video);
+  const pair = compare ? comparePair(bundle.steps, index) : undefined, caption = captionOf(step), clip = video && bundle.assets.find(a => a.sha256 === video);
   return (
     <div className="shot" style={{ '--ar': ratio }}>
       <div className="bezel">
-        {compare && before >= 0
-          ? <Compare ratio={ratio} before={{ step: before, src: assetUrl(bundle.steps[before].checkpoint!.asset!) }} after={{ step: index, src: assetUrl(shot), alt: caption }} />
+        {pair
+          ? <Compare key={index} ratio={ratio} start={pair} shots={shotSteps(bundle.steps).map(at => ({ step: at, src: assetUrl(bundle.steps[at].checkpoint!.asset!), caption: captionOf(bundle.steps[at]) }))} />
           : <div className="frame">{clip && id
             ? <Clip key={clip.sha256} src={clipUrl(id, clip.sha256)} poster={assetUrl(shot)} label={caption} durationMs={clip.durationMs} auto />
             : <img key={shot} src={assetUrl(shot)} alt={caption} />}</div>}
@@ -52,7 +53,7 @@ function Visual({ bundle, id, index, compare }: { bundle: RunGistBundle; id: str
 interface ReplyProps { bundle: RunGistBundle; index: number; compare: boolean; onCompare: (on: boolean) => void; nexus: string | undefined; onInspect: () => void; onTelemetry: () => void }
 function Reply({ bundle, index, compare, onCompare, nexus, onInspect, onTelemetry }: ReplyProps) {
   const step = bundle.steps[index], session = bundle.sessions[step.session], repo = safeRepoUrl(session?.repo?.url), sha = step.commit?.sha.slice(0, 7);
-  const before = step.checkpoint?.asset ? priorShot(bundle.steps, index) : -1, work = compaction([step], !session?.timeSource);
+  const pair = comparePair(bundle.steps, index), work = compaction([step], !session?.timeSource);
   const notes: React.ReactNode[] = [];
   if (sha && repo) notes.push(<a href={`${repo.replace(/\.git$/, '')}/commit/${step.commit!.sha}`} target="_blank" rel="noopener noreferrer">Open commit {sha}</a>);
   if (step.checkpoint?.asset && step.checkpoint.capturedBy !== 'agent') notes.push(step.checkpoint.video && step.checkpoint.capturedBy === 'backfill' ? 'clip encoded later from the commit' : `${step.checkpoint.video ? 'clip' : 'screenshot'} ${capturedBy[step.checkpoint.capturedBy]}`);
@@ -61,7 +62,7 @@ function Reply({ bundle, index, compare, onCompare, nexus, onInspect, onTelemetr
     <AgentTurn key={index} badge={agentBadge(bundle, step.session)} tag={<em>{sLabel(index)}</em>} work={work} variant="stage">
       {notes.length > 0 && <p className="agent-notes">{notes.map((note, k) => <span key={k}>{note}</span>)}</p>}
       {!work.empty && <div className="agent-acts">
-        {before >= 0 && <button className="btn" aria-pressed={compare} onClick={() => onCompare(!compare)}><Split />{compare ? 'Hide compare' : `Compare with ${sLabel(before)}`}</button>}
+        {pair && <button className="btn" aria-pressed={compare} onClick={() => onCompare(!compare)}><Split />{compare ? 'Hide compare' : `Compare with ${sLabel(pair.before === index ? pair.after : pair.before)}`}</button>}
         <button className="btn" onClick={onInspect}>Inspect Diff &amp; Tools</button>
       </div>}
     </AgentTurn>

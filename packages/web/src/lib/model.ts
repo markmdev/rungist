@@ -43,6 +43,12 @@ export function priorShot(steps: readonly RunStep[], index: number): number {
   for (let i = index - 1; i >= 0; i--) if (steps[i].checkpoint?.asset) return i;
   return -1;
 }
+export const shotSteps = (steps: readonly RunStep[]): number[] => steps.flatMap((s, i) => s.checkpoint?.asset ? [i] : []);
+export function comparePair(steps: readonly RunStep[], index: number): { before: number; after: number } | undefined {
+  const shots = shotSteps(steps), at = shots.indexOf(index);
+  if (at < 0 || shots.length < 2) return undefined;
+  return at ? { before: shots[at - 1], after: index } : { before: index, after: shots.at(-1)! };
+}
 export function openingStep(steps: readonly RunStep[]): number {
   const shot = steps.findLastIndex(s => s.checkpoint?.asset);
   return shot >= 0 ? shot : steps.length - 1;

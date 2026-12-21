@@ -124,8 +124,11 @@ svg{display:block;flex:none}
 @keyframes fade{from{opacity:.35}}
 .frame.split{user-select:none;touch-action:pan-y;cursor:ew-resize}
 .frame.split img{pointer-events:none;animation:none}
-.tagL,.tagR{position:absolute;top:10px;font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;padding:4px 7px;border-radius:5px;background:rgba(9,9,11,.88);color:#fff;pointer-events:none}
+.tagL,.tagR{position:absolute;top:10px;z-index:1;display:flex;align-items:center;gap:3px;font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;white-space:nowrap;padding:4px 5px 4px 7px;border-radius:6px;background:rgba(9,9,11,.88);color:#fff;cursor:pointer;box-shadow:0 2px 0 rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.16);transition:transform .12s var(--out),box-shadow .12s var(--out)}
 .tagL{left:10px}.tagR{right:10px;background:var(--accent);color:#fff;font-weight:500}
+.tagL:active,.tagR:active{transform:translateY(1px);box-shadow:0 1px 0 rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.16)}
+.tagL:has(select:focus-visible),.tagR:has(select:focus-visible){outline:2px solid #fff;outline-offset:2px}
+.tagL select,.tagR select{position:absolute;inset:-9px -8px;width:calc(100% + 16px);height:calc(100% + 18px);appearance:none;opacity:0;font-size:16px;cursor:pointer}
 .divider{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px rgba(9,9,11,.35);cursor:ew-resize}
 .divider::before{content:"";position:absolute;inset:0 -16px}
 .divider i{position:absolute;top:50%;left:-14px;width:30px;height:30px;margin-top:-15px;border-radius:50%;background:#fff;color:#0B0B0D;display:grid;place-items:center;box-shadow:0 4px 16px rgba(0,0,0,.45);transition:transform .14s var(--out)}
